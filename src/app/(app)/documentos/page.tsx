@@ -172,6 +172,65 @@ function DocumentsTable({ documents, isLoading, isStaff, onRowClick, getClientNa
     );
 }
 
+const compressImage = async (file: File, maxSizeMB: number = 1): Promise<string> => {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.readAsDataURL(file);
+        reader.onload = (event) => {
+            const dataUrl = event.target?.result as string;
+            
+            if (!file.type.startsWith('image/') || file.size <= maxSizeMB * 1024 * 1024) {
+                // Not an image or already small enough
+                resolve(dataUrl);
+                return;
+            }
+
+            const img = new Image();
+            img.src = dataUrl;
+            img.onload = () => {
+                const canvas = document.createElement('canvas');
+                const ctx = canvas.getContext('2d');
+                if (!ctx) {
+                    reject(new Error('Canvas context not available.'));
+                    return;
+                }
+
+                // Simple resizing logic (e.g., max width/height)
+                const MAX_WIDTH = 1280;
+                const MAX_HEIGHT = 1280;
+                let width = img.width;
+                let height = img.height;
+
+                if (width > height) {
+                    if (width > MAX_WIDTH) {
+                        height *= MAX_WIDTH / width;
+                        width = MAX_WIDTH;
+                    }
+                } else {
+                    if (height > MAX_HEIGHT) {
+                        width *= MAX_HEIGHT / height;
+                        height = MAX_HEIGHT;
+                    }
+                }
+
+                canvas.width = width;
+                canvas.height = height;
+                ctx.drawImage(img, 0, 0, width, height);
+
+                // For JPEGs, we can control the quality.
+                const compressedDataUrl = canvas.toDataURL(file.type, 0.7); // 70% quality
+                resolve(compressedDataUrl);
+            };
+            img.onerror = (error) => {
+                reject(error);
+            };
+        };
+        reader.onerror = (error) => {
+            reject(error);
+        };
+    });
+};
+
 function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
   const { firestore } = useFirebase();
   const { toast } = useToast();
@@ -352,14 +411,20 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
 
   const handleUploadFromFile = async () => {
     if (!selectedFile) return;
-    setProcessingStatus("Leyendo archivo...");
-    const dataUri = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result as string);
-        reader.onerror = (error) => reject(error);
-        reader.readAsDataURL(selectedFile);
-    });
-    handleProcessDocument(dataUri, selectedFile.name);
+    try {
+        setProcessingStatus("Leyendo y comprimiendo archivo...");
+        const dataUri = await compressImage(selectedFile);
+        handleProcessDocument(dataUri, selectedFile.name);
+    } catch(error: any) {
+        console.error("Error compressing file: ", error);
+        toast({
+            variant: "destructive",
+            title: "Error al procesar archivo",
+            description: "No se pudo leer o comprimir el archivo seleccionado."
+        });
+        setIsProcessing(false);
+        setProcessingStatus('');
+    }
   };
 
   const handleUploadFromCamera = (dataUri: string) => {
