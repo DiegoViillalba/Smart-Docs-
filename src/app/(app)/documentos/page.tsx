@@ -43,9 +43,10 @@ import { useState, ChangeEvent, useEffect } from 'react';
 import { useFirebase, useMemoFirebase } from '@/firebase';
 import { useCollection } from '@/firebase/firestore/use-collection';
 import { collection, query, where, doc } from 'firebase/firestore';
+import { ref, uploadBytesResumable, getDownloadURL } from 'firebase/storage';
 import { extractInvoiceData } from '@/ai/flows/extract-invoice-data';
 import { summarizeAndClassifyDocument } from '@/ai/flows/summarize-and-classify-document';
-import { extractReceiptData } from '@/ai-flows/extract-receipt-data';
+import { extractReceiptData } from '@/ai/flows/extract-receipt-data';
 import { addDocumentNonBlocking, deleteDocumentNonBlocking, updateDocumentNonBlocking } from '@/firebase/non-blocking-updates';
 import { useToast } from '@/hooks/use-toast';
 import { UserProfileFetcher, UserProfile } from '@/components/dashboard/user-profile-fetcher';
@@ -572,9 +573,25 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
                         </DialogDescription>
                     </DialogHeader>
                     
-                    <div className="max-h-[70vh] overflow-y-auto p-1 grid grid-cols-1 md:grid-cols-2 gap-6">
-                        {/* Columna Izquierda: Detalles Editables */}
+                    <div className="max-h-[70vh] overflow-y-auto p-1">
                         <div className="flex flex-col gap-4">
+                            <Accordion type="single" collapsible>
+                                <AccordionItem value="item-1">
+                                    <AccordionTrigger>Ver Documento Original</AccordionTrigger>
+                                    <AccordionContent>
+                                        <div className="bg-muted/50 rounded-lg overflow-hidden h-[65vh]">
+                                            {selectedDoc.fileUrl ? (
+                                                <iframe src={selectedDoc.fileUrl} className="w-full h-full" title="Vista previa del documento"></iframe>
+                                            ) : (
+                                                <div className="flex items-center justify-center h-full text-muted-foreground">
+                                                    <p>No hay vista previa disponible.</p>
+                                                </div>
+                                            )}
+                                        </div>
+                                    </AccordionContent>
+                                </AccordionItem>
+                            </Accordion>
+
                              <div className="grid grid-cols-4 items-center gap-4">
                                 <Label htmlFor="confidenceScore" className="text-right">Certeza (AI)</Label>
                                 <Input id="confidenceScore" value={(selectedDoc.confidenceScore || 0) * 100 + '%'} readOnly className="col-span-3 bg-muted" />
@@ -632,17 +649,6 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
                                 <Label>Storage Path</Label>
                                 <Input value={selectedDoc.storagePath || ''} readOnly className="bg-muted text-xs" />
                             </div>
-                        </div>
-
-                        {/* Columna Derecha: Vista previa del documento */}
-                        <div className="bg-muted/50 rounded-lg overflow-hidden h-[65vh]">
-                            {selectedDoc.fileUrl ? (
-                                <iframe src={selectedDoc.fileUrl} className="w-full h-full" title="Vista previa del documento"></iframe>
-                            ) : (
-                                <div className="flex items-center justify-center h-full text-muted-foreground">
-                                    <p>No hay vista previa disponible.</p>
-                                </div>
-                            )}
                         </div>
                     </div>
 
