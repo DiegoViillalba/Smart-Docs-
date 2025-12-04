@@ -18,14 +18,14 @@ import { Label } from "@/components/ui/label";
 import { UserProfileFetcher, UserProfile } from "@/components/dashboard/user-profile-fetcher";
 import { useFirebase, useMemoFirebase } from "@/firebase";
 import { useCollection } from "@/firebase/firestore/use-collection";
-import { collection, query, doc, writeBatch } from "firebase/firestore";
+import { collection, query } from "firebase/firestore";
 import { useState } from "react";
 import { useToast } from "@/hooks/use-toast";
-import { createUserWithEmailAndPassword } from "firebase/auth";
+import { createClient } from "@/ai/flows/create-client";
 
 
 function ClientesContent({ userProfile }: { userProfile: UserProfile }) {
-  const { firestore, auth: authService } = useFirebase();
+  const { firestore } = useFirebase();
   const { toast } = useToast();
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -62,52 +62,25 @@ function ClientesContent({ userProfile }: { userProfile: UserProfile }) {
       });
       return;
     }
-     if (!authService || !firestore) {
+     if (!firestore) {
       toast({
         variant: "destructive",
         title: "Error de inicialización",
-        description: "Los servicios de Firebase no están disponibles. Refresca la página."
+        description: "El servicio de Firestore no está disponible. Refresca la página."
       });
       return;
     }
     setIsSaving(true);
     
     try {
-        // This is a temporary solution. In a real app, you would use a backend function (e.g., Firebase Function)
-        // to create the user to avoid security issues and manage auth context properly.
-        // The current method of using the client-side `createUserWithEmailAndPassword` by a staff member
-        // is NOT standard practice as it logs the staff member out.
-        // For the purpose of this prototype, we will simulate the user creation and re-login the staff member.
-        const userCredential = await createUserWithEmailAndPassword(authService, newClient.email, newClient.password);
-        const user = userCredential.user;
-        const uid = user.uid;
-
-        const batch = writeBatch(firestore);
-
-        const userDocRef = doc(firestore, `despachos/${despachoId}/usuarios/${uid}`);
-        batch.set(userDocRef, {
-            uid: uid,
-            despachoId: despachoId,
-            nombre: newClient.razonSocial,
-            email: newClient.email,
-            rol: 'cliente',
+        await createClient({
+            despachoId,
+            ...newClient
         });
-
-        const clienteDocRef = doc(firestore, `despachos/${despachoId}/clientes/${uid}`);
-        batch.set(clienteDocRef, {
-            id: uid,
-            despachoId: despachoId,
-            razonSocial: newClient.razonSocial,
-            rfc: newClient.rfc,
-            email: newClient.email,
-            telefono: newClient.telefono || '',
-        });
-
-        await batch.commit();
 
         toast({
           title: "Cliente creado",
-          description: `El cliente ${newClient.razonSocial} ha sido creado y puede iniciar sesión.`
+          description: `El cliente ${newClient.razonSocial} ha sido creado.`
         });
         
         setIsSaving(false);
@@ -117,9 +90,9 @@ function ClientesContent({ userProfile }: { userProfile: UserProfile }) {
     } catch (error: any) {
         console.error("Error creating client:", error);
         let description = "No se pudo crear el cliente. Inténtalo de nuevo.";
-        if (error.code === 'auth/email-already-in-use') {
+        if (error.message.includes('EMAIL_EXISTS')) {
             description = "El correo electrónico ya está en uso por otro usuario.";
-        } else if (error.code === 'auth/weak-password') {
+        } else if (error.message.includes('WEAK_PASSWORD')) {
             description = "La contraseña es demasiado débil. Debe tener al menos 6 caracteres.";
         }
         

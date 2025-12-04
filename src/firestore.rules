@@ -81,8 +81,8 @@ service cloud.firestore {
       // Staff can read all client data. A client can read their own.
       allow get: if (isUserOfDespacho(despachoId) && isDespachoStaff(despachoId)) || (isUserOfDespacho(despachoId) && isClient(despachoId) && isOwner(clienteId));
       allow list: if isUserOfDespacho(despachoId) && isDespachoStaff(despachoId);
-      // Allow creation if the request is made by a staff member of the despacho
-      allow create: if isUserOfDespacho(despachoId) && isDespachoStaff(despachoId);
+      // Allow creation by staff, or if a user is creating their own client record during sign-up.
+      allow create: if (isUserOfDespacho(despachoId) && isDespachoStaff(despachoId)) || (isOwner(clienteId) && request.resource.data.despachoId == despachoId && request.resource.data.id == clienteId);
       allow update, delete: if isUserOfDespacho(despachoId) && isDespachoStaff(despachoId);
     }
 
