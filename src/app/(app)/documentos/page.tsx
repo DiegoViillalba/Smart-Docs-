@@ -43,10 +43,10 @@ import { useState, ChangeEvent, useEffect, useMemo } from 'react';
 import { useFirebase, useMemoFirebase } from '@/firebase';
 import { useCollection } from '@/firebase/firestore/use-collection';
 import { collection, query, where, doc } from 'firebase/firestore';
-import { ref, uploadBytesResumable, getDownloadURL } from 'firebase/storage';
 import { extractInvoiceData } from '@/ai/flows/extract-invoice-data';
 import { summarizeAndClassifyDocument } from '@/ai/flows/summarize-and-classify-document';
 import { extractReceiptData } from '@/ai/flows/extract-receipt-data';
+import { extractBankStatementData } from '@/ai/flows/extract-bank-statement-data';
 import { addDocumentNonBlocking, deleteDocumentNonBlocking, updateDocumentNonBlocking } from '@/firebase/non-blocking-updates';
 import { useToast } from '@/hooks/use-toast';
 import { UserProfileFetcher, UserProfile } from '@/components/dashboard/user-profile-fetcher';
@@ -119,9 +119,9 @@ function DocumentsTable({ documents, isLoading, isStaff, onRowClick, getClientNa
                 <TableHead>Fecha</TableHead>
                 {isStaff && <TableHead>Cliente</TableHead>}
                 <TableHead>Tipo</TableHead>
-                <TableHead>Folio/Ticket</TableHead>
+                <TableHead>Folio/Referencia</TableHead>
                 <TableHead className="text-center">Estado</TableHead>
-                <TableHead className="text-right">Total</TableHead>
+                <TableHead className="text-right">Total/Saldo Final</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -142,17 +142,17 @@ function DocumentsTable({ documents, isLoading, isStaff, onRowClick, getClientNa
                     className="cursor-pointer hover:bg-muted/50"
                     onClick={() => onRowClick(doc)}
                   >
-                    <TableCell>{formatDate(doc.fechaEmision || doc.fechaCompra)}</TableCell>
+                    <TableCell>{formatDate(doc.fechaEmision || doc.fechaCompra || doc.fechaFin)}</TableCell>
                     {isStaff && <TableCell className="font-medium">{getClientNameById(doc.clienteId)}</TableCell>}
                     <TableCell>{typeMap[doc.tipo] || doc.tipo}</TableCell>
-                    <TableCell className="font-mono text-xs">{doc.folio || doc.folioTicket}</TableCell>
+                    <TableCell className="font-mono text-xs">{doc.folio || doc.folioTicket || doc.cuentaNumero}</TableCell>
                     <TableCell className="text-center">
                       <Badge variant={statusInfo.variant} className="capitalize">
                         {statusInfo.text}
                       </Badge>
                     </TableCell>
                     <TableCell className="text-right">
-                      {formatCurrency(doc.total || doc.montoTotal)}
+                      {formatCurrency(doc.total || doc.montoTotal || doc.saldoFinal)}
                     </TableCell>
                   </TableRow>
                 );
@@ -170,7 +170,7 @@ function DocumentsTable({ documents, isLoading, isStaff, onRowClick, getClientNa
 }
 
 function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
-  const { firestore, storage } = useFirebase();
+  const { firestore } = useFirebase();
   const { toast } = useToast();
 
   const [isUploadDialogOpen, setIsUploadDialogOpen] = useState(false);
@@ -225,7 +225,7 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
   const handleSelectedDocChange = (field: string, value: any) => {
     if (selectedDoc) {
       let processedValue = value;
-      const numberFields = ['subtotal', 'iva', 'total', 'confidenceScore', 'montoTotal', 'otrosImpuestos', 'precioUnitario', 'importeLinea', 'ivaLinea'];
+      const numberFields = ['subtotal', 'iva', 'total', 'confidenceScore', 'montoTotal', 'otrosImpuestos', 'precioUnitario', 'importeLinea', 'ivaLinea', 'saldoInicial', 'saldoFinal'];
       if (numberFields.includes(field)) {
         processedValue = parseFloat(value) || 0;
       }
@@ -311,9 +311,12 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
         } else if (docType === 'receipt' || docType === 'recibo') {
             extractedData = await extractReceiptData({ documentDataUri: dataUri });
             docType = 'recibo';
+        } else if (docType === 'bank statement' || docType === 'estado_cuenta') {
+            extractedData = await extractBankStatementData({ documentDataUri: dataUri });
+            docType = 'estado_cuenta';
         } else {
              extractedData = {};
-            docType = category.toLowerCase();
+             docType = category.toLowerCase();
         }
         
         setProcessingStatus("Guardando datos...");
@@ -327,6 +330,7 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
             estatusOCR: 'listo',
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString(),
+            fileUrl: '', // Will be updated after upload
         };
 
         const collectionRef = collection(firestore, `despachos/${despachoId}/documentos`);
@@ -458,12 +462,86 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
       </>
   );
 
+  const renderBankStatementFields = () => (
+    <>
+      <div className="grid grid-cols-2 gap-4">
+        <div className="space-y-2">
+          <Label>Banco</Label>
+          <Input value={selectedDoc?.banco || ''} readOnly className="bg-muted"/>
+        </div>
+        <div className="space-y-2">
+          <Label>Titular</Label>
+          <Input value={selectedDoc?.cuentaTitular || ''} readOnly className="bg-muted"/>
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-4">
+        <div className="space-y-2">
+          <Label>Número de Cuenta</Label>
+          <Input value={selectedDoc?.cuentaNumero || ''} readOnly className="bg-muted"/>
+        </div>
+        <div className="space-y-2">
+          <Label>CLABE</Label>
+          <Input value={selectedDoc?.cuentaClabe || ''} readOnly className="bg-muted"/>
+        </div>
+      </div>
+      <Separator />
+       <div className="grid grid-cols-2 gap-4">
+        <div className="space-y-2">
+          <Label>Periodo</Label>
+          <Input value={`${formatDate(selectedDoc?.fechaInicio)} al ${formatDate(selectedDoc?.fechaFin)}`} readOnly className="bg-muted"/>
+        </div>
+        <div className="space-y-2">
+          <Label>Moneda</Label>
+          <Input value={selectedDoc?.moneda || ''} readOnly className="bg-muted"/>
+        </div>
+      </div>
+       <div className="grid grid-cols-2 gap-4">
+        <div className="space-y-2">
+          <Label>Saldo Inicial</Label>
+          <Input value={formatCurrency(selectedDoc?.saldoInicial)} readOnly className="bg-muted"/>
+        </div>
+        <div className="space-y-2">
+          <Label>Saldo Final</Label>
+          <Input value={formatCurrency(selectedDoc?.saldoFinal)} readOnly className="bg-muted font-bold text-right"/>
+        </div>
+      </div>
+      <Separator />
+      <h4 className="font-semibold text-lg">Movimientos</h4>
+      <ScrollArea className="h-[300px] border rounded-md">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Fecha</TableHead>
+              <TableHead>Descripción</TableHead>
+              <TableHead>Referencia</TableHead>
+              <TableHead className="text-right">Monto</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {selectedDoc?.movimientos?.map((mov: any, index: number) => (
+              <TableRow key={index}>
+                <TableCell>{formatDate(mov.fechaMovimiento)}</TableCell>
+                <TableCell>{mov.descripcion}</TableCell>
+                <TableCell className="font-mono text-xs">{mov.referencia}</TableCell>
+                <TableCell className={`text-right font-medium ${mov.monto < 0 ? 'text-destructive' : 'text-green-600'}`}>
+                  {formatCurrency(mov.monto)}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </ScrollArea>
+    </>
+  );
+
   const renderGenericFields = () => {
     switch (selectedDoc?.tipo) {
       case 'factura':
         return renderInvoiceFields();
       case 'recibo':
         return renderReceiptFields();
+      case 'estado_cuenta':
+        return renderBankStatementFields();
       default:
         return <p>Este tipo de documento ('{selectedDoc?.tipo}') no tiene un formulario de detalles específico.</p>;
     }
@@ -594,7 +672,7 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
                     <DialogHeader>
                         <DialogTitle>Detalles del Documento</DialogTitle>
                         <DialogDescription>
-                            Edita la información extraída por el modelo. Folio: {selectedDoc.folio || selectedDoc.folioTicket || 'N/A'}
+                            Edita la información extraída por el modelo. Folio: {selectedDoc.folio || selectedDoc.folioTicket || selectedDoc.cuentaNumero || 'N/A'}
                         </DialogDescription>
                     </DialogHeader>
                     
