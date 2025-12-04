@@ -30,20 +30,26 @@ export default function LoginPage() {
 
   useEffect(() => {
     if (!isUserLoading && user) {
-      router.push('/dashboard');
+      router.push('/');
     }
   }, [user, isUserLoading, router]);
 
   useEffect(() => {
     if (userError) {
-      if (userError instanceof FirebaseError && userError.code === 'auth/invalid-credential' && auth && email && password) {
-          // If the user does not exist, create it.
+      // This is the key change: we check the error code and decide whether to show a toast
+      // or attempt to create a new user.
+      if (userError instanceof FirebaseError && userError.code === 'auth/invalid-credential') {
+        if (auth && email && password) {
+          // If the sign-in attempt failed because the user doesn't exist, we create them.
+          // The onAuthStateChanged listener will then pick up the new user and redirect.
           initiateEmailSignUp(auth, email, password);
+        }
       } else {
+        // For any other auth error, we show a message to the user.
         toast({
             variant: 'destructive',
             title: 'Error de autenticación',
-            description: 'Credenciales incorrectas. Por favor, inténtalo de nuevo.',
+            description: userError.message || 'Credenciales incorrectas. Por favor, inténtalo de nuevo.',
         });
       }
     }
