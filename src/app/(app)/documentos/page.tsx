@@ -177,8 +177,12 @@ const compressImage = async (file: File, maxSizeMB: number = 1): Promise<string>
         const reader = new FileReader();
         reader.readAsDataURL(file);
         reader.onload = (event) => {
-            const dataUrl = event.target?.result as string;
-            
+            const dataUrl = event.target?.result as string | null;
+
+            if (!dataUrl) {
+                return reject(new Error("Failed to read file as data URL."));
+            }
+
             if (!file.type.startsWith('image/') || file.size <= maxSizeMB * 1024 * 1024) {
                 // Not an image or already small enough
                 resolve(dataUrl);
@@ -195,7 +199,6 @@ const compressImage = async (file: File, maxSizeMB: number = 1): Promise<string>
                     return;
                 }
 
-                // Simple resizing logic (e.g., max width/height)
                 const MAX_WIDTH = 1280;
                 const MAX_HEIGHT = 1280;
                 let width = img.width;
@@ -217,16 +220,15 @@ const compressImage = async (file: File, maxSizeMB: number = 1): Promise<string>
                 canvas.height = height;
                 ctx.drawImage(img, 0, 0, width, height);
 
-                // For JPEGs, we can control the quality.
                 const compressedDataUrl = canvas.toDataURL(file.type, 0.7); // 70% quality
                 resolve(compressedDataUrl);
             };
-            img.onerror = (error) => {
-                reject(error);
+            img.onerror = () => {
+                reject(new Error("Failed to load image for compression. The image might be corrupt or in an unsupported format."));
             };
         };
-        reader.onerror = (error) => {
-            reject(error);
+        reader.onerror = () => {
+            reject(new Error("Failed to read the file."));
         };
     });
 };
@@ -412,6 +414,7 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
   const handleUploadFromFile = async () => {
     if (!selectedFile) return;
     try {
+        setIsProcessing(true);
         setProcessingStatus("Leyendo y comprimiendo archivo...");
         const dataUri = await compressImage(selectedFile);
         handleProcessDocument(dataUri, selectedFile.name);
@@ -420,7 +423,7 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
         toast({
             variant: "destructive",
             title: "Error al procesar archivo",
-            description: "No se pudo leer o comprimir el archivo seleccionado."
+            description: error.message || "No se pudo leer o comprimir el archivo seleccionado."
         });
         setIsProcessing(false);
         setProcessingStatus('');
@@ -428,6 +431,7 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
   };
 
   const handleUploadFromCamera = (dataUri: string) => {
+    setIsProcessing(true);
     setProcessingStatus("Procesando captura...");
     handleProcessDocument(dataUri, 'camera-capture.jpg');
   };
