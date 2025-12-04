@@ -1,0 +1,467 @@
+{
+  "entities": {
+    "Despacho": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "Despacho",
+      "type": "object",
+      "description": "Represents a accounting firm/office.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the Despacho entity."
+        },
+        "nombre": {
+          "type": "string",
+          "description": "Name of the accounting firm/office."
+        },
+        "rfc": {
+          "type": "string",
+          "description": "Tax identifier (RFC) of the accounting firm/office."
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Timestamp of when the despacho was created.",
+          "format": "date-time"
+        },
+        "plan": {
+          "type": "string",
+          "description": "Subscription plan of the accounting firm/office (e.g., 'local', 'cloud', 'demo')."
+        }
+      },
+      "required": [
+        "id",
+        "nombre",
+        "rfc",
+        "createdAt",
+        "plan"
+      ]
+    },
+    "Usuario": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "Usuario",
+      "type": "object",
+      "description": "Represents a user of the application.",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Unique identifier for the User entity (from Firebase Authentication)."
+        },
+        "despachoId": {
+          "type": "string",
+          "description": "Reference to Despacho. (Relationship: Despacho 1:N Usuario)"
+        },
+        "nombre": {
+          "type": "string",
+          "description": "Name of the user."
+        },
+        "email": {
+          "type": "string",
+          "description": "Email address of the user.",
+          "format": "email"
+        },
+        "rol": {
+          "type": "string",
+          "description": "Role of the user within the Despacho (e.g., 'owner', 'contador', 'asistente')."
+        }
+      },
+      "required": [
+        "uid",
+        "despachoId",
+        "nombre",
+        "email",
+        "rol"
+      ]
+    },
+    "Cliente": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "Cliente",
+      "type": "object",
+      "description": "Represents a client of an accounting firm/office.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the Cliente entity."
+        },
+        "despachoId": {
+          "type": "string",
+          "description": "Reference to Despacho. (Relationship: Despacho 1:N Cliente)"
+        },
+        "nombre": {
+          "type": "string",
+          "description": "Name of the client."
+        },
+        "rfc": {
+          "type": "string",
+          "description": "Tax identifier (RFC) of the client."
+        },
+        "email": {
+          "type": "string",
+          "description": "Email address of the client.",
+          "format": "email"
+        },
+        "telefono": {
+          "type": "string",
+          "description": "Phone number of the client."
+        },
+        "notas": {
+          "type": "string",
+          "description": "Notes about the client."
+        }
+      },
+      "required": [
+        "id",
+        "despachoId",
+        "nombre",
+        "rfc",
+        "email",
+        "telefono",
+        "notas"
+      ]
+    },
+    "Documento": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "Documento",
+      "type": "object",
+      "description": "Represents an accounting document (invoice, receipt, statement).",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the Documento entity."
+        },
+        "despachoId": {
+          "type": "string",
+          "description": "Reference to Despacho. (Relationship: Despacho 1:N Documento)"
+        },
+        "clienteId": {
+          "type": "string",
+          "description": "Reference to Cliente. (Relationship: Cliente 1:N Documento)"
+        },
+        "tipo": {
+          "type": "string",
+          "description": "Type of document (e.g., 'factura', 'recibo', 'estado_cuenta')."
+        },
+        "origen": {
+          "type": "string",
+          "description": "Origin of the document (e.g., 'subido_por_usuario', 'importado_xml', 'importado_banco')."
+        },
+        "storagePath": {
+          "type": "string",
+          "description": "Path to the file in Firebase Storage."
+        },
+        "estatusOCR": {
+          "type": "string",
+          "description": "OCR processing status (e.g., 'pendiente', 'procesando', 'listo', 'error')."
+        },
+        "fechaEmision": {
+          "type": "string",
+          "description": "Issue date of the document.",
+          "format": "date-time"
+        },
+        "folio": {
+          "type": "string",
+          "description": "Document number/folio."
+        },
+        "emisorRFC": {
+          "type": "string",
+          "description": "Tax identifier (RFC) of the issuer."
+        },
+        "receptorRFC": {
+          "type": "string",
+          "description": "Tax identifier (RFC) of the receiver."
+        },
+        "subtotal": {
+          "type": "number",
+          "description": "Subtotal amount."
+        },
+        "iva": {
+          "type": "number",
+          "description": "IVA (tax) amount."
+        },
+        "total": {
+          "type": "number",
+          "description": "Total amount."
+        },
+        "moneda": {
+          "type": "string",
+          "description": "Currency."
+        },
+        "formaPago": {
+          "type": "string",
+          "description": "Payment method."
+        },
+        "cuentaBancaria": {
+          "type": "string",
+          "description": "Bank account information."
+        },
+        "periodo": {
+          "type": "string",
+          "description": "Accounting period (e.g., '2025-01')."
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Timestamp of when the document was created.",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Timestamp of when the document was last updated.",
+          "format": "date-time"
+        },
+        "confidenceScore": {
+          "type": "number",
+          "description": "Confidence score (0-1) returned by Gemini analysis."
+        }
+      },
+      "required": [
+        "id",
+        "despachoId",
+        "clienteId",
+        "tipo",
+        "origen",
+        "storagePath",
+        "estatusOCR",
+        "fechaEmision",
+        "folio",
+        "emisorRFC",
+        "receptorRFC",
+        "subtotal",
+        "iva",
+        "total",
+        "moneda",
+        "formaPago",
+        "cuentaBancaria",
+        "periodo",
+        "createdAt",
+        "updatedAt",
+        "confidenceScore"
+      ]
+    },
+    "LineaDocumento": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "LineaDocumento",
+      "type": "object",
+      "description": "Represents a line item within an accounting document.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the LineaDocumento entity."
+        },
+        "documentoId": {
+          "type": "string",
+          "description": "Reference to Documento. (Relationship: Documento 1:N LineaDocumento)"
+        },
+        "despachoId": {
+          "type": "string",
+          "description": "Reference to Despacho. (Relationship: Despacho 1:N LineaDocumento)"
+        },
+        "clienteId": {
+          "type": "string",
+          "description": "Reference to Cliente. (Relationship: Cliente 1:N LineaDocumento)"
+        },
+        "descripcion": {
+          "type": "string",
+          "description": "Description of the line item."
+        },
+        "cantidad": {
+          "type": "number",
+          "description": "Quantity of the line item."
+        },
+        "precioUnitario": {
+          "type": "number",
+          "description": "Unit price of the line item."
+        },
+        "ivaLinea": {
+          "type": "number",
+          "description": "IVA (tax) amount for the line item."
+        },
+        "totalLinea": {
+          "type": "number",
+          "description": "Total amount for the line item."
+        },
+        "cuentaContable": {
+          "type": "string",
+          "description": "Account code (text) for the line item."
+        }
+      },
+      "required": [
+        "id",
+        "documentoId",
+        "despachoId",
+        "clienteId",
+        "descripcion",
+        "cantidad",
+        "precioUnitario",
+        "ivaLinea",
+        "totalLinea",
+        "cuentaContable"
+      ]
+    },
+    "ConfiguracionDespacho": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "ConfiguracionDespacho",
+      "type": "object",
+      "description": "Represents configuration settings for a Despacho.",
+      "properties": {
+        "despachoId": {
+          "type": "string",
+          "description": "Reference to Despacho. (Relationship: Despacho 1:1 ConfiguracionDespacho)"
+        },
+        "cuentasContables": {
+          "type": "array",
+          "description": "List of accounting account names/ids.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "periodosActivos": {
+          "type": "array",
+          "description": "List of active accounting periods.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "parametrosExcel": {
+          "type": "string",
+          "description": "Excel export options."
+        }
+      },
+      "required": [
+        "despachoId",
+        "cuentasContables",
+        "periodosActivos",
+        "parametrosExcel"
+      ]
+    }
+  },
+  "auth": {
+    "providers": [
+      "password",
+      "anonymous"
+    ]
+  },
+  "firestore": {
+    "structure": [
+      {
+        "path": "/despachos/{despachoId}",
+        "definition": {
+          "entityName": "Despacho",
+          "schema": {
+            "$ref": "#/backend/entities/Despacho"
+          },
+          "description": "Stores accounting firm/office (Despacho) data. Root-level collection supports listing all Despachos.",
+          "params": [
+            {
+              "name": "despachoId",
+              "description": "Unique identifier for the Despacho."
+            }
+          ]
+        }
+      },
+      {
+        "path": "/despachos/{despachoId}/usuarios/{usuarioId}",
+        "definition": {
+          "entityName": "Usuario",
+          "schema": {
+            "$ref": "#/backend/entities/Usuario"
+          },
+          "description": "Stores user data associated with a Despacho. Uses path-based ownership for simple security rules.",
+          "params": [
+            {
+              "name": "despachoId",
+              "description": "Unique identifier for the Despacho."
+            },
+            {
+              "name": "usuarioId",
+              "description": "Unique identifier for the User."
+            }
+          ]
+        }
+      },
+      {
+        "path": "/despachos/{despachoId}/clientes/{clienteId}",
+        "definition": {
+          "entityName": "Cliente",
+          "schema": {
+            "$ref": "#/backend/entities/Cliente"
+          },
+          "description": "Stores client data associated with a Despacho. Includes denormalized 'despachoId' for authorization independence.",
+          "params": [
+            {
+              "name": "despachoId",
+              "description": "Unique identifier for the Despacho."
+            },
+            {
+              "name": "clienteId",
+              "description": "Unique identifier for the Cliente."
+            }
+          ]
+        }
+      },
+      {
+        "path": "/despachos/{despachoId}/documentos/{documentoId}",
+        "definition": {
+          "entityName": "Documento",
+          "schema": {
+            "$ref": "#/backend/entities/Documento"
+          },
+          "description": "Stores document metadata associated with a Despacho and Cliente. Includes denormalized 'despachoId' for authorization independence.",
+          "params": [
+            {
+              "name": "despachoId",
+              "description": "Unique identifier for the Despacho."
+            },
+            {
+              "name": "documentoId",
+              "description": "Unique identifier for the Documento."
+            }
+          ]
+        }
+      },
+      {
+        "path": "/despachos/{despachoId}/documentos/{documentoId}/lineasDocumento/{lineaDocumentoId}",
+        "definition": {
+          "entityName": "LineaDocumento",
+          "schema": {
+            "$ref": "#/backend/entities/LineaDocumento"
+          },
+          "description": "Stores line items for a specific Documento. Includes denormalized 'despachoId' and 'clienteId' for authorization independence.",
+          "params": [
+            {
+              "name": "despachoId",
+              "description": "Unique identifier for the Despacho."
+            },
+            {
+              "name": "documentoId",
+              "description": "Unique identifier for the Documento."
+            },
+            {
+              "name": "lineaDocumentoId",
+              "description": "Unique identifier for the LineaDocumento."
+            }
+          ]
+        }
+      },
+      {
+        "path": "/despachos/{despachoId}/configuracionDespacho/{configuracionDespachoId}",
+        "definition": {
+          "entityName": "ConfiguracionDespacho",
+          "schema": {
+            "$ref": "#/backend/entities/ConfiguracionDespacho"
+          },
+          "description": "Stores configuration settings for a Despacho.",
+          "params": [
+            {
+              "name": "despachoId",
+              "description": "Unique identifier for the Despacho."
+            },
+            {
+              "name": "configuracionDespachoId",
+              "description": "Unique identifier for the ConfiguracionDespacho."
+            }
+          ]
+        }
+      }
+    ],
+    "reasoning": "This Firestore structure is designed to support the \"Smart Docs MX\" application's requirements for multi-tenant accounting document management, focusing on security, scalability, and ease of querying. It incorporates key principles like Authorization Independence, Structural Segregation, and Access Modeling to achieve these goals.\n\n**Authorization Independence:** The structure avoids hierarchical authorization dependencies (no `get()` calls in security rules) by denormalizing the `despachoId` into every collection that requires despacho-level access (e.g., `clientes`, `documentos`, `lineasDocumento`). This allows for atomic operations and simplifies security rules.\n\n**Structural Segregation:** Documents are segregated into collections based on their access requirements. All documents within a collection share the same security posture. For example, documents related to a specific `despachoId` are stored in collections that enforce this constraint.\n\n**Access Modeling:**\n\n*   **Path-Based Ownership:** The `usuarios` collection uses path-based ownership under the `despachos` collection, enabling easy management of users within a specific despacho.\n*   **Membership Map (Implicit):** While a formal membership map is not explicitly used, the `despachoId` field serves as an implicit membership indicator, ensuring that users and data are associated with the correct despacho.\n\n**QAPs (Rules are not Filters):**\n\n*   The structure supports secure `list` operations by ensuring that all data within a collection has the same security requirements. The `despachoId` field in `clientes`, `documentos`, and `lineasDocumento` allows security rules to efficiently filter data based on the user's despacho.\n\n**Invariants:**\n\n*   The `despachoId` field acts as an invariant, ensuring the integrity of ownership. The `createdAt` and `updatedAt` timestamps in `documentos` provide auditing capabilities. The denormalized `despachoId` in subcollections supports the integrity of denormalized data.\n\n**Details by Collection:**\n\n*   `/despachos`: Stores despacho-level information. No user data. Root-level collection to support listing all 'despachos' (although the application may not directly do this, it supports administrative functions).\n*   `/despachos/{despachoId}/usuarios`: Stores user information associated with a despacho. Path-based ownership simplifies security rules and user management within a despacho.\n*   `/despachos/{despachoId}/clientes`: Stores client information associated with a despacho. The `despachoId` field ensures that only users within the despacho can access the client data.\n*   `/despachos/{despachoId}/documentos`: Stores document metadata associated with a despacho. The `despachoId` and `clienteId` fields enable efficient filtering and access control.\n*   `/despachos/{despachoId}/documentos/{documentId}/lineasDocumento`: Stores line items for a specific document, with `despachoId`, `clienteId`, and `documentoId` for granular access control and efficient querying.\n*   `/despachos/{despachoId}/configuracionDespacho/{configuracionDespachoId}`: Stores configuration settings for a specific despacho. Each despacho has exactly one configuration document. Makes more sense that the document id and despachoId are the same value."
+  }
+}
