@@ -70,9 +70,10 @@ service cloud.firestore {
      */
     match /despachos/{despachoId} {
       allow get: if isUserOfDespacho(despachoId);
-      allow list: if isSignedIn(); // Allow listing for user registration flow
-      allow create: if false; // Should be handled server-side
-      allow update: if false; // Should be handled server-side or by owner role
+      allow list: if isSignedIn();
+      // Allow creation only if user is signed in and provides an RFC
+      allow create: if isSignedIn() && request.resource.data.rfc != null;
+      allow update: if isUserOfDespacho(despachoId); // Allow updates by members of the despacho
       allow delete: if false; // Should be handled server-side
     }
 
