@@ -2,7 +2,7 @@
 
 import PageHeader from '@/components/page-header';
 import { Button } from '@/components/ui/button';
-import { Download, PlusCircle, Loader2, Trash2, Save } from 'lucide-react';
+import { Download, PlusCircle, Loader2, Trash2, Save, FileDown } from 'lucide-react';
 import {
   Table,
   TableBody,
@@ -34,7 +34,8 @@ import {
   DialogTitle,
   DialogDescription,
   DialogFooter,
-  DialogClose
+  DialogClose,
+  DialogTrigger
 } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -174,6 +175,7 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
   const { toast } = useToast();
 
   const [isUploadDialogOpen, setIsUploadDialogOpen] = useState(false);
+  const [isExportDialogOpen, setIsExportDialogOpen] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [processingStatus, setProcessingStatus] = useState('');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -356,6 +358,12 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
     return client?.razonSocial || clientId;
   };
   
+  const handleExport = (format: 'csv' | 'excel') => {
+    toast({
+        title: `Exportación (${format.toUpperCase()})`,
+        description: `Función de exportación a ${format} pendiente de implementación.`
+    });
+  }
 
   const renderInvoiceFields = () => (
     <>
@@ -561,10 +569,68 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
     <>
       <PageHeader title="Documentos">
         <div className="flex items-center gap-2">
-          {isStaff && <Button variant="outline">
-            <Download className="mr-2 h-4 w-4" />
-            Exportar a Excel
-          </Button>}
+          {isStaff && 
+          <Dialog open={isExportDialogOpen} onOpenChange={setIsExportDialogOpen}>
+            <DialogTrigger asChild>
+                <Button variant="outline">
+                    <Download className="mr-2 h-4 w-4" />
+                    Exportar
+                </Button>
+            </DialogTrigger>
+            <DialogContent>
+                <DialogHeader>
+                    <DialogTitle>Exportar Documentos</DialogTitle>
+                    <DialogDescription>
+                        Selecciona los filtros para exportar los documentos deseados.
+                    </DialogDescription>
+                </DialogHeader>
+                <div className="grid gap-4 py-4">
+                     <div className="space-y-2">
+                        <Label htmlFor="export-client">Cliente</Label>
+                        <Select>
+                            <SelectTrigger id="export-client">
+                                <SelectValue placeholder="Todos los clientes" />
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value="all">Todos los clientes</SelectItem>
+                                {clients?.map(client => (
+                                    <SelectItem key={client.id} value={client.id}>{client.razonSocial}</SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+                    </div>
+                     <div className="space-y-2">
+                        <Label htmlFor="export-doctype">Tipo de Documento</Label>
+                        <Select>
+                            <SelectTrigger id="export-doctype">
+                                <SelectValue placeholder="Todos los tipos" />
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value="all">Todos los tipos</SelectItem>
+                                <SelectItem value="factura">Facturas</SelectItem>
+                                <SelectItem value="recibo">Recibos</SelectItem>
+                                <SelectItem value="estado_cuenta">Estados de Cuenta</SelectItem>
+                            </SelectContent>
+                        </Select>
+                    </div>
+                    <div className="space-y-2">
+                        <Label htmlFor="export-search">Buscar por folio o descripción</Label>
+                        <Input id="export-search" placeholder="Escribe para buscar..."/>
+                    </div>
+                </div>
+                <DialogFooter>
+                    <Button variant="secondary" onClick={() => handleExport('csv')}>
+                        <FileDown className="mr-2 h-4 w-4" />
+                        Exportar a CSV
+                    </Button>
+                    <Button onClick={() => handleExport('excel')}>
+                        <FileDown className="mr-2 h-4 w-4" />
+                        Exportar a Excel
+                    </Button>
+                </DialogFooter>
+            </DialogContent>
+           </Dialog>
+          }
           <Button onClick={() => setIsUploadDialogOpen(true)}>
             <PlusCircle className="mr-2 h-4 w-4" />
             Cargar Documento
