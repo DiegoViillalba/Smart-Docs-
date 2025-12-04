@@ -3,7 +3,7 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/hooks/use-toast';
-import { Camera, RefreshCcw, Check, Loader2 } from 'lucide-react';
+import { Camera, RefreshCcw, Check, Loader2, ShieldAlert } from 'lucide-react';
 import { Alert, AlertTitle, AlertDescription } from './ui/alert';
 
 interface CameraCaptureProps {
@@ -19,7 +19,12 @@ export function CameraCapture({ onCapture, isProcessing, isOpen }: CameraCapture
   const [hasCameraPermission, setHasCameraPermission] = useState<boolean | null>(null);
   const [capturedImage, setCapturedImage] = useState<string | null>(null);
   const [stream, setStream] = useState<MediaStream | null>(null);
+  const [isSecureContext, setIsSecureContext] = useState<boolean>(false);
 
+  useEffect(() => {
+    // Check for secure context only once on the client side.
+    setIsSecureContext(window.isSecureContext);
+  }, []);
 
   const cleanupStream = useCallback(() => {
     if (stream) {
@@ -30,6 +35,12 @@ export function CameraCapture({ onCapture, isProcessing, isOpen }: CameraCapture
 
   const startStream = useCallback(async () => {
     if (stream) return; // Already streaming
+    
+    // Ensure we are in a secure context before asking for camera.
+    if (!isSecureContext) {
+      return;
+    }
+
     try {
         const newStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
         setHasCameraPermission(true);
@@ -46,10 +57,10 @@ export function CameraCapture({ onCapture, isProcessing, isOpen }: CameraCapture
           description: 'Por favor, habilita los permisos de la cámara en tu navegador.',
         });
     }
-  }, [stream, toast]);
+  }, [stream, toast, isSecureContext]);
 
   useEffect(() => {
-    if (isOpen && hasCameraPermission !== false) {
+    if (isOpen && hasCameraPermission !== false && isSecureContext) {
       startStream();
     } else {
       cleanupStream();
@@ -59,7 +70,7 @@ export function CameraCapture({ onCapture, isProcessing, isOpen }: CameraCapture
     return () => {
       cleanupStream();
     }
-  }, [isOpen, hasCameraPermission, startStream, cleanupStream]);
+  }, [isOpen, hasCameraPermission, isSecureContext, startStream, cleanupStream]);
 
   const handleCapture = () => {
     if (videoRef.current && canvasRef.current) {
@@ -87,6 +98,18 @@ export function CameraCapture({ onCapture, isProcessing, isOpen }: CameraCapture
       onCapture(capturedImage);
     }
   };
+
+  if (!isSecureContext && isOpen) {
+    return (
+      <Alert variant="destructive">
+        <ShieldAlert className="h-4 w-4" />
+        <AlertTitle>Conexión No Segura</AlertTitle>
+        <AlertDescription>
+          El acceso a la cámara solo está permitido en conexiones seguras (HTTPS). Por favor, accede a esta página desde una URL segura.
+        </AlertDescription>
+      </Alert>
+    );
+  }
   
   if (hasCameraPermission === false) {
     return (
@@ -99,7 +122,7 @@ export function CameraCapture({ onCapture, isProcessing, isOpen }: CameraCapture
     );
   }
   
-  if (isOpen && hasCameraPermission === null) {
+  if (isOpen && hasCameraPermission === null && isSecureContext) {
      return (
         <div className="flex items-center justify-center p-8">
             <Loader2 className="h-6 w-6 animate-spin mr-2" />
