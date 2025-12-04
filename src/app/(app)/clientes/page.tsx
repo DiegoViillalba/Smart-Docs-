@@ -100,7 +100,7 @@ function ClientesContent({ despachoId }: { despachoId: string }) {
               </div>
               <div className="space-y-2">
                 <Label htmlFor="rfc">RFC</Label>
-                <Input id="rfc" value={newClient.rfc} onChange-={handleInputChange} placeholder="XAXX010101000"/>
+                <Input id="rfc" value={newClient.rfc} onChange={handleInputChange} placeholder="XAXX010101000"/>
               </div>
               <div className="space-y-2">
                 <Label htmlFor="email">Email</Label>
@@ -180,4 +180,3 @@ export default function ClientesPage() {
         </UserProfileFetcher>
     )
 }
-    
