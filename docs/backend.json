@@ -54,6 +54,10 @@
         "rol": {
           "type": "string",
           "description": "Role of the user within the Despacho (e.g., 'owner', 'contador', 'asistente', 'cliente')."
+        },
+        "password": {
+          "type": "string",
+          "description": "Password for the user (only used for creation, not stored)."
         }
       },
       "required": ["uid", "despachoId", "nombre", "email", "rol"]
@@ -91,6 +95,10 @@
         "notas": {
           "type": "string",
           "description": "Notes about the client."
+        },
+        "password": {
+            "type": "string",
+            "description": "Password for the client user (only for creation)."
         }
       },
       "required": ["id", "despachoId", "razonSocial", "rfc"]
@@ -313,5 +321,3 @@
     ]
   }
 }
-
-    

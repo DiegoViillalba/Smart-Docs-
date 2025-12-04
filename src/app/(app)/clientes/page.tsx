@@ -18,10 +18,10 @@ import { Label } from "@/components/ui/label";
 import { UserProfileFetcher } from "@/components/dashboard/user-profile-fetcher";
 import { useFirebase, useMemoFirebase } from "@/firebase";
 import { useCollection } from "@/firebase/firestore/use-collection";
-import { collection, query, addDoc } from "firebase/firestore";
+import { collection, query } from "firebase/firestore";
 import { useState } from "react";
 import { useToast } from "@/hooks/use-toast";
-import { addDocumentNonBlocking } from "@/firebase/non-blocking-updates";
+import { createClient } from "@/ai/flows/create-client";
 
 function ClientesContent({ despachoId }: { despachoId: string }) {
   const { firestore } = useFirebase();
@@ -35,6 +35,7 @@ function ClientesContent({ despachoId }: { despachoId: string }) {
     email: '',
     telefono: '',
     notas: '',
+    password: '',
   });
 
   const clientsQuery = useMemoFirebase(() => {
@@ -50,30 +51,40 @@ function ClientesContent({ despachoId }: { despachoId: string }) {
   };
 
   const handleAddClient = async () => {
-    if (!newClient.razonSocial || !newClient.rfc) {
+    if (!newClient.razonSocial || !newClient.rfc || !newClient.email || !newClient.password) {
       toast({
         variant: "destructive",
         title: "Campos requeridos",
-        description: "La razón social y el RFC son obligatorios."
+        description: "Razón social, RFC, email y contraseña son obligatorios."
       });
       return;
     }
     setIsSaving(true);
-    const clientsCollection = collection(firestore, `despachos/${despachoId}/clientes`);
     
-    addDocumentNonBlocking(clientsCollection, {
-      ...newClient,
-      despachoId: despachoId,
-    });
+    try {
+        await createClient({
+            despachoId: despachoId,
+            ...newClient
+        });
 
-    toast({
-      title: "Cliente en proceso de creación",
-      description: `El cliente ${newClient.razonSocial} se está agregando.`
-    });
-    
-    setIsSaving(false);
-    setIsDialogOpen(false);
-    setNewClient({ razonSocial: '', rfc: '', email: '', telefono: '', notas: ''});
+        toast({
+          title: "Cliente creado",
+          description: `El cliente ${newClient.razonSocial} ha sido creado y puede iniciar sesión.`
+        });
+        
+        setIsSaving(false);
+        setIsDialogOpen(false);
+        setNewClient({ razonSocial: '', rfc: '', email: '', telefono: '', notas: '', password: '' });
+
+    } catch (error: any) {
+        console.error("Error creating client:", error);
+        toast({
+            variant: "destructive",
+            title: "Error al crear cliente",
+            description: error.message || "No se pudo crear el cliente. Inténtalo de nuevo."
+        });
+        setIsSaving(false);
+    }
   };
 
   return (
@@ -90,7 +101,7 @@ function ClientesContent({ despachoId }: { despachoId: string }) {
             <DialogHeader>
               <DialogTitle>Agregar Nuevo Cliente</DialogTitle>
               <DialogDescription>
-                Introduce los datos del nuevo cliente para tu despacho.
+                Introduce los datos del nuevo cliente. Se creará una cuenta para que pueda iniciar sesión.
               </DialogDescription>
             </DialogHeader>
             <div className="grid gap-4 py-4">
@@ -105,6 +116,10 @@ function ClientesContent({ despachoId }: { despachoId: string }) {
               <div className="space-y-2">
                 <Label htmlFor="email">Email</Label>
                 <Input id="email" type="email" value={newClient.email} onChange={handleInputChange} placeholder="contacto@cliente.com"/>
+              </div>
+               <div className="space-y-2">
+                <Label htmlFor="password">Contraseña</Label>
+                <Input id="password" type="password" value={newClient.password} onChange={handleInputChange} placeholder="••••••••"/>
               </div>
               <div className="space-y-2">
                 <Label htmlFor="telefono">Teléfono</Label>

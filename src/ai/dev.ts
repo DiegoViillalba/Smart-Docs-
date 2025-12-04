@@ -4,3 +4,4 @@ config();
 import '@/ai/flows/summarize-and-classify-document.ts';
 import '@/ai/flows/generate-accounting-insights.ts';
 import '@/ai/flows/extract-invoice-data.ts';
+import '@/ai/flows/create-client.ts';
