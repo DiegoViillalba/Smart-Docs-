@@ -77,10 +77,9 @@ service cloud.firestore {
     }
 
     match /despachos/{despachoId}/clientes/{clienteId} {
-      // Staff can read and write all client data.
-      allow read, write: if isUserOfDespacho(despachoId) && isDespachoStaff(despachoId);
-      // A client can read their own data.
-      allow get: if isUserOfDespacho(despachoId) && isClient(despachoId) && isOwner(clienteId);
+      // Staff can read all client data. A client can read their own.
+      allow get: if (isUserOfDespacho(despachoId) && isDespachoStaff(despachoId)) || (isUserOfDespacho(despachoId) && isClient(despachoId) && isOwner(clienteId));
+      allow list, create, update, delete: if isUserOfDespacho(despachoId) && isDespachoStaff(despachoId);
     }
 
     match /despachos/{despachoId}/documentos/{documentoId} {
