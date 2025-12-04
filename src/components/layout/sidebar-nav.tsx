@@ -20,6 +20,7 @@ import {
   FileText,
   Settings,
 } from 'lucide-react';
+import { useUser } from '@/firebase';
 
 const menuItems = [
   { href: '/', label: 'Dashboard', icon: LayoutDashboard },
@@ -30,6 +31,11 @@ const menuItems = [
 
 export function SidebarNav() {
   const pathname = usePathname();
+  const { user } = useUser();
+
+  if (!user) {
+    return null;
+  }
 
   return (
     <>
@@ -43,12 +49,14 @@ export function SidebarNav() {
       </SidebarHeader>
       <SidebarContent>
         <SidebarMenu>
-          {menuItems.map((item) => (
+          {menuItems.map((item) => {
+            const isActive = pathname === item.href || (item.href !== '/' && pathname.startsWith(item.href));
+            return (
             <SidebarMenuItem key={item.href}>
               <Link href={item.href} passHref>
                 <SidebarMenuButton
                   asChild
-                  isActive={pathname === item.href}
+                  isActive={isActive}
                   className="w-full"
                   tooltip={item.label}
                 >
@@ -59,21 +67,21 @@ export function SidebarNav() {
                 </SidebarMenuButton>
               </Link>
             </SidebarMenuItem>
-          ))}
+          )})}
         </SidebarMenu>
       </SidebarContent>
       <SidebarFooter className="border-t border-sidebar-border">
          <div className="flex items-center gap-3 p-2">
             <Avatar className="h-9 w-9">
-              <AvatarImage data-ai-hint="person face" src="https://picsum.photos/seed/user1/40/40" alt="@shadcn" />
-              <AvatarFallback>AC</AvatarFallback>
+              <AvatarImage data-ai-hint="person face" src={user?.photoURL || "https://picsum.photos/seed/user1/40/40"} alt={user?.displayName || 'Usuario'} />
+              <AvatarFallback>{user?.displayName?.charAt(0) || 'U'}</AvatarFallback>
             </Avatar>
             <div className="flex flex-col text-sm">
                 <span className="font-semibold text-sidebar-foreground">
-                Ana Contreras
+                {user?.displayName || 'Usuario Anónimo'}
                 </span>
                 <span className="text-xs text-muted-foreground">
-                ana.c@despacho.com
+                {user?.email || 'invitado@smartdocs.mx'}
                 </span>
             </div>
         </div>

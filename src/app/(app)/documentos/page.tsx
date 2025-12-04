@@ -36,7 +36,7 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog';
 import { useState, useMemo, ChangeEvent } from 'react';
-import { useFirebase, useMemoFirebase } from '@/firebase';
+import { useFirebase, useMemoFirebase, useUser } from '@/firebase';
 import { useCollection } from '@/firebase/firestore/use-collection';
 import { collection, query, where } from 'firebase/firestore';
 import { extractInvoiceData } from '@/ai/flows/extract-invoice-data';
@@ -87,6 +87,7 @@ const formatDate = (dateString: string) => {
 
 export default function DocumentosPage() {
   const { firestore } = useFirebase();
+  const { user, isUserLoading } = useUser();
   const { toast } = useToast();
 
   const [isUploadDialogOpen, setIsUploadDialogOpen] = useState(false);
@@ -94,11 +95,12 @@ export default function DocumentosPage() {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
 
   const documentsQuery = useMemoFirebase(() => {
-    if (!firestore) return null;
+    // Wait until firebase and user are available
+    if (!firestore || !user) return null;
     return query(
       collection(firestore, `despachos/${FAKE_DESPACHO_ID}/documentos`),
     );
-  }, [firestore]);
+  }, [firestore, user]);
 
   const { data: documents, isLoading } = useCollection(documentsQuery);
 
@@ -136,7 +138,7 @@ export default function DocumentosPage() {
           };
 
           const collectionRef = collection(firestore, `despachos/${FAKE_DESPACHO_ID}/documentos`);
-          await addDocumentNonBlocking(collectionRef, newDoc);
+          addDocumentNonBlocking(collectionRef, newDoc);
 
           toast({
             title: '¡Documento Procesado!',
@@ -175,6 +177,8 @@ export default function DocumentosPage() {
       setIsProcessing(false);
     }
   };
+
+  const tableIsLoading = isLoading || isUserLoading;
 
   return (
     <>
@@ -247,14 +251,14 @@ export default function DocumentosPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {isLoading && (
+              {tableIsLoading && (
                  <TableRow>
                     <TableCell colSpan={6} className="text-center">
                         Cargando documentos...
                     </TableCell>
                  </TableRow>
               )}
-              {!isLoading && documents && documents.map((doc) => {
+              {!tableIsLoading && documents && documents.map((doc) => {
                 const statusInfo = statusMap[doc.estatusOCR] || statusMap.pendiente;
                 return (
                   <TableRow
@@ -277,7 +281,7 @@ export default function DocumentosPage() {
                   </TableRow>
                 );
               })}
-               {!isLoading && (!documents || documents.length === 0) && (
+               {!tableIsLoading && (!documents || documents.length === 0) && (
                  <TableRow>
                     <TableCell colSpan={6} className="text-center">
                         No hay documentos para mostrar. ¡Carga el primero!
