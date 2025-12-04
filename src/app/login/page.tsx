@@ -12,21 +12,32 @@ import {
 import { Icons } from '@/components/icons';
 import { useAuth, useUser } from '@/firebase';
 import { initiateEmailSignIn, initiateEmailSignUp } from '@/firebase/non-blocking-login';
+import { addDocumentNonBlocking } from '@/firebase/non-blocking-updates';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/hooks/use-toast';
 import { FirebaseError } from 'firebase/app';
+import { collection } from 'firebase/firestore';
+import { useFirestore } from '@/firebase/provider';
+
+// Hardcoded for now, in a real app this would be part of the signup flow
+const FAKE_DESPACHO_ID_A = 'despacho-a-123';
+const FAKE_DESPACHO_ID_B = 'despacho-b-456';
+
 
 export default function LoginPage() {
   const auth = useAuth();
+  const firestore = useFirestore();
   const { user, isUserLoading, userError } = useUser();
   const router = useRouter();
   const { toast } = useToast();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [name, setName] = useState('');
+  const [isSignUp, setIsSignUp] = useState(false);
 
   useEffect(() => {
     if (!isUserLoading && user) {
@@ -36,34 +47,81 @@ export default function LoginPage() {
 
   useEffect(() => {
     if (userError) {
-      // This is the key change: we check the error code and decide whether to show a toast
-      // or attempt to create a new user.
-      if (userError instanceof FirebaseError && userError.code === 'auth/invalid-credential') {
-        if (auth && email && password) {
-          // If the sign-in attempt failed because the user doesn't exist, we create them.
-          // The onAuthStateChanged listener will then pick up the new user and redirect.
-          initiateEmailSignUp(auth, email, password);
-        }
-      } else {
-        // For any other auth error, we show a message to the user.
-        toast({
-            variant: 'destructive',
-            title: 'Error de autenticación',
-            description: userError.message || 'Credenciales incorrectas. Por favor, inténtalo de nuevo.',
-        });
-      }
+      // For any auth error, we show a message to the user.
+      toast({
+          variant: 'destructive',
+          title: 'Error de autenticación',
+          description: userError.code === 'auth/invalid-credential' ? 'Credenciales incorrectas.' : userError.message,
+      });
     }
-  }, [userError, toast, auth, email, password]);
+  }, [userError, toast]);
 
-  const handleLogin = () => {
-    if (auth && email && password) {
+  const handleAuthAction = () => {
+    if (!auth || !email || !password) {
+      toast({
+        variant: 'destructive',
+        title: 'Campos requeridos',
+        description: 'Por favor, introduce tu correo y contraseña.',
+      });
+      return;
+    }
+
+    if (isSignUp) {
+      if (!name) {
+        toast({
+          variant: 'destructive',
+          title: 'Campo requerido',
+          description: 'Por favor, introduce tu nombre.',
+        });
+        return;
+      }
+      // Non-blocking call to create user
+      initiateEmailSignUp(auth, email, password);
+    } else {
+      // Non-blocking call to sign in
       initiateEmailSignIn(auth, email, password);
     }
   };
+  
+  // This effect runs when a new user signs up and is authenticated.
+  // It creates their corresponding document in Firestore.
+  useEffect(() => {
+    const createFirestoreUser = async () => {
+        if (isSignUp && user && firestore) {
+            console.log(`Creating Firestore entry for new user: ${user.uid}`);
+            const userRef = collection(firestore, `despachos/${FAKE_DESPACHO_ID_A}/usuarios`);
+            
+            const newUserDoc = {
+                uid: user.uid,
+                despachoId: FAKE_DESPACHO_ID_A, // Assign new users to a default despacho for now
+                nombre: name,
+                email: user.email,
+                rol: 'contador', // Default role for new sign-ups
+            };
+            
+            // This is a non-blocking write. The user will be redirected while this happens.
+            await addDocumentNonBlocking(userRef, newUserDoc);
+            
+            // The main redirect is handled by the other useEffect watching the user state.
+        }
+    };
+    createFirestoreUser();
+    // We only want this to run when the user object appears AFTER a signup attempt.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, isSignUp, firestore]);
+
+
 
   const handleTestUserLogin = (testEmail: string) => {
     setEmail(testEmail);
     setPassword('password123');
+  }
+
+  const toggleAuthMode = () => {
+    setIsSignUp(!isSignUp);
+    setEmail('');
+    setPassword('');
+    setName('');
   }
 
   if (isUserLoading || (!isUserLoading && user)) {
@@ -81,13 +139,26 @@ export default function LoginPage() {
           <CardHeader className="text-center">
             <Icons.logo className="mx-auto h-12 w-12 text-primary" />
             <CardTitle className="mt-4 text-2xl">
-              Bienvenido a Smart Docs MX
+              {isSignUp ? 'Crear Nueva Cuenta' : 'Bienvenido a Smart Docs MX'}
             </CardTitle>
             <CardDescription>
-              Inicia sesión para administrar tu despacho.
+              {isSignUp ? 'Introduce tus datos para registrarte.' : 'Inicia sesión para administrar tu despacho.'}
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
+            {isSignUp && (
+              <div className="space-y-2">
+                <Label htmlFor="name">Nombre Completo</Label>
+                <Input
+                  id="name"
+                  type="text"
+                  placeholder="Tu nombre"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  required
+                />
+              </div>
+            )}
             <div className="space-y-2">
               <Label htmlFor="email">Correo Electrónico</Label>
               <Input
@@ -109,24 +180,43 @@ export default function LoginPage() {
                 required
               />
             </div>
-            <Button className="w-full" onClick={handleLogin}>
-              Iniciar Sesión
+            <Button className="w-full" onClick={handleAuthAction}>
+              {isSignUp ? 'Crear Cuenta' : 'Iniciar Sesión'}
             </Button>
-          </CardContent>
-          <CardFooter className="flex-col gap-4 text-sm">
-            <CardDescription>O ingresa con un usuario de prueba:</CardDescription>
-            <div className="flex w-full gap-2">
-                 <Button variant="outline" className="w-full" onClick={() => handleTestUserLogin('owner@despacho-a.com')}>
-                    Owner (Despacho A)
-                </Button>
-                <Button variant="outline" className="w-full" onClick={() => handleTestUserLogin('contador@despacho-b.com')}>
-                    Contador (Despacho B)
-                </Button>
+
+            <div className="relative">
+                <div className="absolute inset-0 flex items-center">
+                    <span className="w-full border-t" />
+                </div>
+                <div className="relative flex justify-center text-xs uppercase">
+                    <span className="bg-background px-2 text-muted-foreground">
+                    O
+                    </span>
+                </div>
             </div>
-             <p className="mt-2 text-center text-xs text-muted-foreground">
-                (La contraseña para ambos es: <strong>password123</strong>)
-            </p>
-          </CardFooter>
+
+            <Button variant="link" className="w-full" onClick={toggleAuthMode}>
+                {isSignUp ? '¿Ya tienes una cuenta? Inicia Sesión' : '¿No tienes cuenta? Regístrate'}
+            </Button>
+
+
+          </CardContent>
+          {!isSignUp && (
+            <CardFooter className="flex-col gap-4 text-sm">
+                <CardDescription>O ingresa con un usuario de prueba:</CardDescription>
+                <div className="flex w-full gap-2">
+                    <Button variant="outline" className="w-full" onClick={() => handleTestUserLogin('owner@despacho-a.com')}>
+                        Owner (Despacho A)
+                    </Button>
+                    <Button variant="outline" className="w-full" onClick={() => handleTestUserLogin('contador@despacho-b.com')}>
+                        Contador (Despacho B)
+                    </Button>
+                </div>
+                <p className="mt-2 text-center text-xs text-muted-foreground">
+                    (La contraseña para ambos es: <strong>password123</strong>)
+                </p>
+            </CardFooter>
+          )}
         </Card>
       </div>
     </div>
