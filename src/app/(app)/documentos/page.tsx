@@ -44,9 +44,12 @@ import { useFirebase, useMemoFirebase } from '@/firebase';
 import { useCollection } from '@/firebase/firestore/use-collection';
 import { collection, query, where, doc } from 'firebase/firestore';
 import { extractInvoiceData } from '@/ai/flows/extract-invoice-data';
+import { summarizeAndClassifyDocument } from '@/ai/flows/summarize-and-classify-document';
+import { extractReceiptData } from '@/ai-flows/extract-receipt-data';
 import { addDocumentNonBlocking, deleteDocumentNonBlocking, updateDocumentNonBlocking } from '@/firebase/non-blocking-updates';
 import { useToast } from '@/hooks/use-toast';
 import { UserProfileFetcher, UserProfile } from '@/components/dashboard/user-profile-fetcher';
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
 
 const statusMap: {
   [key: string]: {
@@ -64,6 +67,9 @@ const typeMap: { [key: string]: string } = {
   factura: 'Factura',
   recibo: 'Recibo',
   estado_cuenta: 'Estado de Cuenta',
+  'bank statement': 'Estado de Cuenta',
+  invoice: 'Factura',
+  receipt: 'Recibo',
 };
 
 const formatCurrency = (value: number | null | undefined) =>
@@ -94,9 +100,8 @@ type Cliente = {
     [key: string]: any;
 }
 
-
 function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
-  const { firestore } = useFirebase();
+  const { firestore, storage } = useFirebase();
   const { toast } = useToast();
 
   const [isUploadDialogOpen, setIsUploadDialogOpen] = useState(false);
@@ -113,7 +118,6 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
   const documentsQuery = useMemoFirebase(() => {
     if (!firestore || !despachoId) return null;
     let baseQuery = collection(firestore, `despachos/${despachoId}/documentos`);
-    // If user is a client, only show their documents
     if (!isStaff) {
         return query(baseQuery, where("clienteId", "==", userProfile.uid));
     }
@@ -121,7 +125,6 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
   }, [firestore, despachoId, isStaff, userProfile.uid]);
 
   const clientsQuery = useMemoFirebase(() => {
-    // Only staff should fetch the list of all clients.
     if (!firestore || !despachoId || !isStaff) return null;
     return query(collection(firestore, `despachos/${despachoId}/clientes`));
   }, [firestore, despachoId, isStaff]);
@@ -152,7 +155,7 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
   const handleSelectedDocChange = (field: string, value: any) => {
     if (selectedDoc) {
       let processedValue = value;
-      const numberFields = ['subtotal', 'iva', 'total', 'confidenceScore'];
+      const numberFields = ['subtotal', 'iva', 'total', 'confidenceScore', 'montoTotal', 'otrosImpuestos', 'precioUnitario', 'importeLinea', 'ivaLinea'];
       if (numberFields.includes(field)) {
         processedValue = parseFloat(value) || 0;
       }
@@ -185,6 +188,8 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
     if (!selectedDoc || !firestore) return;
     setIsSaving(true);
     const docRef = doc(firestore, `despachos/${despachoId}/documentos`, selectedDoc.id);
+    
+    // TODO: Delete file from storage as well
     deleteDocumentNonBlocking(docRef);
 
     toast({
@@ -203,84 +208,84 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
   const handleUpload = async () => {
     const clientIdForUpload = isStaff ? selectedClienteId : userProfile.uid;
 
-    if (!selectedFile || !firestore || !userProfile) {
-        toast({
-            variant: "destructive",
-            title: "Error de carga",
-            description: "Asegúrate de haber seleccionado un archivo.",
-        });
+    if (!selectedFile || !firestore || !storage || !userProfile) {
+        toast({ variant: "destructive", title: "Error", description: "Faltan dependencias para la carga." });
         return;
     };
-    if (!clientIdForUpload) {
-        toast({
-            variant: "destructive",
-            title: "Cliente no seleccionado",
-            description: "Por favor, selecciona un cliente para asociar el documento.",
-        });
+    if (isStaff && !clientIdForUpload) {
+        toast({ variant: "destructive", title: "Cliente no seleccionado", description: "Por favor, selecciona un cliente." });
         return;
     }
 
     setIsProcessing(true);
 
     try {
-      const reader = new FileReader();
-      reader.readAsDataURL(selectedFile);
-      reader.onload = async () => {
-        const dataUri = reader.result as string;
-        
-        try {
-          const extractedData = await extractInvoiceData({ documentDataUri: dataUri });
-          
-          const newDoc = {
-            ...extractedData,
-            despachoId: despachoId,
-            clienteId: clientIdForUpload, 
-            tipo: extractedData.folio ? 'factura' : 'otro',
-            origen: 'subido_por_usuario',
-            storagePath: `uploads/${userProfile.uid}/${selectedFile.name}`, // Placeholder
-            estatusOCR: 'listo',
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
-          };
+        const storagePath = `despachos/${despachoId}/clientes/${clientIdForUpload}/${Date.now()}_${selectedFile.name}`;
+        const storageRef = ref(storage, storagePath);
+        const uploadTask = uploadBytesResumable(storageRef, selectedFile);
 
-          const collectionRef = collection(firestore, `despachos/${despachoId}/documentos`);
-          addDocumentNonBlocking(collectionRef, newDoc);
+        uploadTask.on('state_changed', 
+            (snapshot) => { /* Observe state change events such as progress, pause, and resume */ }, 
+            (error) => {
+                console.error("Upload failed:", error);
+                toast({ variant: "destructive", title: "Error de Carga", description: "No se pudo subir el archivo a Storage." });
+                setIsProcessing(false);
+            }, 
+            async () => {
+                const downloadURL = await getDownloadURL(uploadTask.snapshot.ref);
+                const dataUri = await new Promise<string>(resolve => {
+                    const reader = new FileReader();
+                    reader.onload = () => resolve(reader.result as string);
+                    reader.readAsDataURL(selectedFile);
+                });
 
-          toast({
-            title: '¡Documento Procesado!',
-            description: `Se ha extraído la información de la factura con folio ${extractedData.folio || 'desconocido'}.`,
-          });
+                try {
+                    const { category } = await summarizeAndClassifyDocument({ documentDataUri: dataUri });
+                    let extractedData: any;
+                    let docType = category.toLowerCase();
 
-        } catch (aiError) {
-           console.error("AI processing error:", aiError);
-           toast({
-            variant: "destructive",
-            title: "Error de Procesamiento",
-            description: "Gemini no pudo procesar el documento. Intenta con otro archivo.",
-          });
-        } finally {
-          setIsProcessing(false);
-          setIsUploadDialogOpen(false);
-          setSelectedFile(null);
-          setSelectedClienteId('');
-        }
-      };
-      reader.onerror = (error) => {
-        console.error("FileReader error:", error);
-        toast({
-          variant: "destructive",
-          title: "Error al leer el archivo",
-          description: "No se pudo leer el archivo seleccionado.",
-        });
-        setIsProcessing(false);
-      }
+                    if (docType === 'invoice' || docType === 'factura') {
+                        extractedData = await extractInvoiceData({ documentDataUri: dataUri });
+                        docType = 'factura';
+                    } else if (docType === 'receipt' || docType === 'recibo') {
+                        extractedData = await extractReceiptData({ documentDataUri: dataUri });
+                        docType = 'recibo';
+                    } else {
+                        throw new Error(`Tipo de documento '${category}' no soportado.`);
+                    }
+
+                    const newDoc = {
+                        ...extractedData,
+                        despachoId: despachoId,
+                        clienteId: clientIdForUpload, 
+                        tipo: docType,
+                        origen: 'subido_por_usuario',
+                        storagePath: storagePath,
+                        fileUrl: downloadURL,
+                        estatusOCR: 'listo',
+                        createdAt: new Date().toISOString(),
+                        updatedAt: new Date().toISOString(),
+                    };
+
+                    const collectionRef = collection(firestore, `despachos/${despachoId}/documentos`);
+                    addDocumentNonBlocking(collectionRef, newDoc);
+
+                    toast({ title: '¡Documento Procesado!', description: `Se ha extraído la información del documento tipo ${docType}.` });
+
+                } catch (aiError: any) {
+                   console.error("AI processing error:", aiError);
+                   toast({ variant: "destructive", title: "Error de Procesamiento", description: aiError.message || "Gemini no pudo procesar el documento." });
+                } finally {
+                    setIsProcessing(false);
+                    setIsUploadDialogOpen(false);
+                    setSelectedFile(null);
+                    setSelectedClienteId('');
+                }
+            }
+        );
     } catch (error) {
       console.error("Upload error:", error);
-      toast({
-        variant: "destructive",
-        title: "Error de Carga",
-        description: "Ocurrió un error inesperado al cargar el archivo.",
-      });
+      toast({ variant: "destructive", title: "Error de Carga", description: "Ocurrió un error inesperado al cargar el archivo." });
       setIsProcessing(false);
     }
   };
@@ -292,6 +297,115 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
   };
   
   const tableIsLoading = isLoading;
+
+  const renderInvoiceFields = () => (
+    <>
+      <div className="grid grid-cols-2 gap-4">
+          <div className="space-y-2">
+              <Label htmlFor="fechaEmision">Fecha Emisión</Label>
+              <Input id="fechaEmision" type="date" value={formatDate(selectedDoc?.fechaEmision)} onChange={(e) => handleSelectedDocChange('fechaEmision', e.target.value)} readOnly={!isStaff} />
+          </div>
+          <div className="space-y-2">
+              <Label htmlFor="folio">Folio</Label>
+              <Input id="folio" value={selectedDoc?.folio || ''} onChange={(e) => handleSelectedDocChange('folio', e.target.value)} readOnly={!isStaff} />
+          </div>
+      </div>
+      <div className="grid grid-cols-2 gap-4">
+          <div className="space-y-2">
+              <Label htmlFor="emisorRFC">RFC Emisor</Label>
+              <Input id="emisorRFC" value={selectedDoc?.emisorRFC || ''} onChange={(e) => handleSelectedDocChange('emisorRFC', e.target.value)} readOnly={!isStaff} />
+          </div>
+          <div className="space-y-2">
+              <Label htmlFor="receptorRFC">RFC Receptor</Label>
+              <Input id="receptorRFC" value={selectedDoc?.receptorRFC || ''} onChange={(e) => handleSelectedDocChange('receptorRFC', e.target.value)} readOnly={!isStaff} />
+          </div>
+      </div>
+      <Separator />
+      <div className="grid grid-cols-3 gap-4">
+          <div className="space-y-2">
+              <Label htmlFor="subtotal">Subtotal</Label>
+              <Input id="subtotal" type="number" value={selectedDoc?.subtotal || ''} onChange={(e) => handleSelectedDocChange('subtotal', e.target.value)} readOnly={!isStaff}/>
+          </div>
+          <div className="space-y-2">
+              <Label htmlFor="iva">IVA</Label>
+              <Input id="iva" type="number" value={selectedDoc?.iva || ''} onChange={(e) => handleSelectedDocChange('iva', e.target.value)} readOnly={!isStaff}/>
+          </div>
+          <div className="space-y-2">
+              <Label htmlFor="total">Total</Label>
+              <Input id="total" type="number" value={selectedDoc?.total || ''} onChange={(e) => handleSelectedDocChange('total', e.target.value)} readOnly={!isStaff}/>
+          </div>
+      </div>
+        <div className="grid grid-cols-2 gap-4">
+        <div className="space-y-2">
+            <Label htmlFor="moneda">Moneda</Label>
+            <Input id="moneda" value={selectedDoc?.moneda || ''} onChange={(e) => handleSelectedDocChange('moneda', e.target.value)} readOnly={!isStaff}/>
+        </div>
+        <div className="space-y-2">
+            <Label htmlFor="periodo">Periodo</Label>
+            <Input id="periodo" placeholder="YYYY-MM" value={selectedDoc?.periodo || ''} onChange={(e) => handleSelectedDocChange('periodo', e.target.value)} readOnly={!isStaff}/>
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-4">
+          <div className="space-y-2">
+              <Label htmlFor="formaPago">Forma de Pago</Label>
+              <Input id="formaPago" value={selectedDoc?.formaPago || ''} onChange={(e) => handleSelectedDocChange('formaPago', e.target.value)} readOnly={!isStaff}/>
+          </div>
+          <div className="space-y-2">
+              <Label htmlFor="cuentaBancaria">Cuenta Bancaria</Label>
+              <Input id="cuentaBancaria" value={selectedDoc?.cuentaBancaria || ''} onChange={(e) => handleSelectedDocChange('cuentaBancaria', e.target.value)} readOnly={!isStaff}/>
+          </div>
+      </div>
+    </>
+  );
+
+  const renderReceiptFields = () => (
+      <>
+          <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-2">
+                  <Label htmlFor="fechaCompra">Fecha Compra</Label>
+                  <Input id="fechaCompra" type="date" value={formatDate(selectedDoc?.fechaCompra)} onChange={(e) => handleSelectedDocChange('fechaCompra', e.target.value)} readOnly={!isStaff} />
+              </div>
+              <div className="space-y-2">
+                  <Label htmlFor="horaCompra">Hora Compra</Label>
+                  <Input id="horaCompra" type="time" value={selectedDoc?.horaCompra || ''} onChange={(e) => handleSelectedDocChange('horaCompra', e.target.value)} readOnly={!isStaff} />
+              </div>
+          </div>
+          <div className="space-y-2">
+              <Label htmlFor="comercioNombre">Comercio</Label>
+              <Input id="comercioNombre" value={selectedDoc?.comercioNombre || ''} onChange={(e) => handleSelectedDocChange('comercioNombre', e.target.value)} readOnly={!isStaff} />
+          </div>
+          <Separator />
+          <div className="grid grid-cols-3 gap-4">
+              <div className="space-y-2">
+                  <Label htmlFor="subtotal">Subtotal</Label>
+                  <Input id="subtotal" type="number" value={selectedDoc?.subtotal || ''} onChange={(e) => handleSelectedDocChange('subtotal', e.target.value)} readOnly={!isStaff} />
+              </div>
+              <div className="space-y-2">
+                  <Label htmlFor="iva">IVA</Label>
+                  <Input id="iva" type="number" value={selectedDoc?.iva || ''} onChange={(e) => handleSelectedDocChange('iva', e.target.value)} readOnly={!isStaff} />
+              </div>
+              <div className="space-y-2">
+                  <Label htmlFor="montoTotal">Monto Total</Label>
+                  <Input id="montoTotal" type="number" value={selectedDoc?.montoTotal || ''} onChange={(e) => handleSelectedDocChange('montoTotal', e.target.value)} readOnly={!isStaff} />
+              </div>
+          </div>
+          <div className="space-y-2">
+              <Label htmlFor="descripcionGeneral">Descripción General</Label>
+              <Input id="descripcionGeneral" value={selectedDoc?.descripcionGeneral || ''} onChange={(e) => handleSelectedDocChange('descripcionGeneral', e.target.value)} readOnly={!isStaff} />
+          </div>
+      </>
+  );
+
+  const renderGenericFields = () => {
+    switch (selectedDoc?.tipo) {
+      case 'factura':
+        return renderInvoiceFields();
+      case 'recibo':
+        return renderReceiptFields();
+      default:
+        return <p>Este tipo de documento ('{selectedDoc?.tipo}') no tiene un formulario de detalles específico.</p>;
+    }
+  }
 
   return (
     <>
@@ -359,7 +473,7 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
                 <TableHead>Fecha</TableHead>
                 {isStaff && <TableHead>Cliente</TableHead>}
                 <TableHead>Tipo</TableHead>
-                <TableHead>Folio</TableHead>
+                <TableHead>Folio/Ticket</TableHead>
                 <TableHead className="text-center">Estado</TableHead>
                 <TableHead className="text-right">Total</TableHead>
               </TableRow>
@@ -382,17 +496,17 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
                     className="cursor-pointer hover:bg-muted/50"
                     onClick={() => handleRowClick(doc)}
                   >
-                    <TableCell>{formatDate(doc.fechaEmision)}</TableCell>
+                    <TableCell>{formatDate(doc.fechaEmision || doc.fechaCompra)}</TableCell>
                     {isStaff && <TableCell className="font-medium">{getClientNameById(doc.clienteId)}</TableCell>}
                     <TableCell>{typeMap[doc.tipo] || doc.tipo}</TableCell>
-                    <TableCell className="font-mono text-xs">{doc.folio}</TableCell>
+                    <TableCell className="font-mono text-xs">{doc.folio || doc.folioTicket}</TableCell>
                     <TableCell className="text-center">
                       <Badge variant={statusInfo.variant} className="capitalize">
                         {statusInfo.text}
                       </Badge>
                     </TableCell>
                     <TableCell className="text-right">
-                      {formatCurrency(doc.total)}
+                      {formatCurrency(doc.total || doc.montoTotal)}
                     </TableCell>
                   </TableRow>
                 );
@@ -448,18 +562,20 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
       </Dialog>
 
       <Dialog open={isDetailDialogOpen} onOpenChange={setIsDetailDialogOpen}>
-        <DialogContent className="sm:max-w-2xl w-full">
+        <DialogContent className="sm:max-w-4xl w-full">
             {selectedDoc ? (
                 <>
                     <DialogHeader>
                         <DialogTitle>Detalles del Documento</DialogTitle>
                         <DialogDescription>
-                            Edita la información extraída por el modelo o clasifica manually el documento. Folio: {selectedDoc.folio || 'N/A'}
+                            Edita la información extraída por el modelo. Folio: {selectedDoc.folio || selectedDoc.folioTicket || 'N/A'}
                         </DialogDescription>
                     </DialogHeader>
-                    <div className="max-h-[70vh] overflow-y-auto p-1">
-                        <div className="grid gap-4 py-4">
-                            <div className="grid grid-cols-4 items-center gap-4">
+                    
+                    <div className="max-h-[70vh] overflow-y-auto p-1 grid grid-cols-1 md:grid-cols-2 gap-6">
+                        {/* Columna Izquierda: Detalles Editables */}
+                        <div className="flex flex-col gap-4">
+                             <div className="grid grid-cols-4 items-center gap-4">
                                 <Label htmlFor="confidenceScore" className="text-right">Certeza (AI)</Label>
                                 <Input id="confidenceScore" value={(selectedDoc.confidenceScore || 0) * 100 + '%'} readOnly className="col-span-3 bg-muted" />
                             </div>
@@ -490,61 +606,9 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
                                     </Select>
                                 </div>
                             </div>
-                            <div className="grid grid-cols-2 gap-4">
-                                <div className="space-y-2">
-                                    <Label htmlFor="fechaEmision">Fecha Emisión</Label>
-                                    <Input id="fechaEmision" type="date" value={formatDate(selectedDoc.fechaEmision)} onChange={(e) => handleSelectedDocChange('fechaEmision', e.target.value)} readOnly={!isStaff} />
-                                </div>
-                                <div className="space-y-2">
-                                    <Label htmlFor="folio">Folio</Label>
-                                    <Input id="folio" value={selectedDoc.folio || ''} onChange={(e) => handleSelectedDocChange('folio', e.target.value)} readOnly={!isStaff} />
-                                </div>
-                            </div>
-                            <div className="grid grid-cols-2 gap-4">
-                                <div className="space-y-2">
-                                    <Label htmlFor="emisorRFC">RFC Emisor</Label>
-                                    <Input id="emisorRFC" value={selectedDoc.emisorRFC || ''} onChange={(e) => handleSelectedDocChange('emisorRFC', e.target.value)} readOnly={!isStaff} />
-                                </div>
-                                <div className="space-y-2">
-                                    <Label htmlFor="receptorRFC">RFC Receptor</Label>
-                                    <Input id="receptorRFC" value={selectedDoc.receptorRFC || ''} onChange={(e) => handleSelectedDocChange('receptorRFC', e.target.value)} readOnly={!isStaff} />
-                                </div>
-                            </div>
-                            <Separator />
-                            <div className="grid grid-cols-3 gap-4">
-                                <div className="space-y-2">
-                                    <Label htmlFor="subtotal">Subtotal</Label>
-                                    <Input id="subtotal" type="number" value={selectedDoc.subtotal || ''} onChange={(e) => handleSelectedDocChange('subtotal', e.target.value)} readOnly={!isStaff}/>
-                                </div>
-                                <div className="space-y-2">
-                                    <Label htmlFor="iva">IVA</Label>
-                                    <Input id="iva" type="number" value={selectedDoc.iva || ''} onChange={(e) => handleSelectedDocChange('iva', e.target.value)} readOnly={!isStaff}/>
-                                </div>
-                                <div className="space-y-2">
-                                    <Label htmlFor="total">Total</Label>
-                                    <Input id="total" type="number" value={selectedDoc.total || ''} onChange={(e) => handleSelectedDocChange('total', e.target.value)} readOnly={!isStaff}/>
-                                </div>
-                            </div>
-                             <div className="grid grid-cols-2 gap-4">
-                                <div className="space-y-2">
-                                    <Label htmlFor="moneda">Moneda</Label>
-                                    <Input id="moneda" value={selectedDoc.moneda || ''} onChange={(e) => handleSelectedDocChange('moneda', e.target.value)} readOnly={!isStaff}/>
-                                </div>
-                                <div className="space-y-2">
-                                    <Label htmlFor="periodo">Periodo</Label>
-                                    <Input id="periodo" placeholder="YYYY-MM" value={selectedDoc.periodo || ''} onChange={(e) => handleSelectedDocChange('periodo', e.target.value)} readOnly={!isStaff}/>
-                                </div>
-                            </div>
-                            <div className="grid grid-cols-2 gap-4">
-                                <div className="space-y-2">
-                                    <Label htmlFor="formaPago">Forma de Pago</Label>
-                                    <Input id="formaPago" value={selectedDoc.formaPago || ''} onChange={(e) => handleSelectedDocChange('formaPago', e.target.value)} readOnly={!isStaff}/>
-                                </div>
-                                <div className="space-y-2">
-                                    <Label htmlFor="cuentaBancaria">Cuenta Bancaria</Label>
-                                    <Input id="cuentaBancaria" value={selectedDoc.cuentaBancaria || ''} onChange={(e) => handleSelectedDocChange('cuentaBancaria', e.target.value)} readOnly={!isStaff}/>
-                                </div>
-                            </div>
+                            
+                            {renderGenericFields()}
+
                              <Separator />
                              <div className="grid grid-cols-2 gap-4">
                                 <div className="space-y-2">
@@ -569,7 +633,19 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
                                 <Input value={selectedDoc.storagePath || ''} readOnly className="bg-muted text-xs" />
                             </div>
                         </div>
+
+                        {/* Columna Derecha: Vista previa del documento */}
+                        <div className="bg-muted/50 rounded-lg overflow-hidden h-[65vh]">
+                            {selectedDoc.fileUrl ? (
+                                <iframe src={selectedDoc.fileUrl} className="w-full h-full" title="Vista previa del documento"></iframe>
+                            ) : (
+                                <div className="flex items-center justify-center h-full text-muted-foreground">
+                                    <p>No hay vista previa disponible.</p>
+                                </div>
+                            )}
+                        </div>
                     </div>
+
                     {isStaff && <DialogFooter className='pt-4'>
                         <Button variant="destructive" onClick={handleDeleteDocument} disabled={isSaving}>
                            {isSaving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Trash2 className="mr-2 h-4 w-4" />} 
