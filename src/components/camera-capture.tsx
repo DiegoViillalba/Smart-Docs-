@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/hooks/use-toast';
 import { Camera, RefreshCcw, Check, Loader2 } from 'lucide-react';
@@ -9,24 +9,35 @@ import { Alert, AlertTitle, AlertDescription } from './ui/alert';
 interface CameraCaptureProps {
   onCapture: (dataUri: string) => void;
   isProcessing: boolean;
+  isOpen: boolean;
 }
 
-export function CameraCapture({ onCapture, isProcessing }: CameraCaptureProps) {
+export function CameraCapture({ onCapture, isProcessing, isOpen }: CameraCaptureProps) {
   const { toast } = useToast();
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [hasCameraPermission, setHasCameraPermission] = useState<boolean | null>(null);
   const [capturedImage, setCapturedImage] = useState<string | null>(null);
+  const [stream, setStream] = useState<MediaStream | null>(null);
 
-  useEffect(() => {
-    const getCameraPermission = async () => {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+
+  const cleanupStream = useCallback(() => {
+    if (stream) {
+      stream.getTracks().forEach(track => track.stop());
+      setStream(null);
+    }
+  }, [stream]);
+
+  const startStream = useCallback(async () => {
+    if (stream) return; // Already streaming
+    try {
+        const newStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
         setHasCameraPermission(true);
         if (videoRef.current) {
-          videoRef.current.srcObject = stream;
+            videoRef.current.srcObject = newStream;
         }
-      } catch (error) {
+        setStream(newStream);
+    } catch (error) {
         console.error('Error accessing camera:', error);
         setHasCameraPermission(false);
         toast({
@@ -34,22 +45,21 @@ export function CameraCapture({ onCapture, isProcessing }: CameraCaptureProps) {
           title: 'Acceso a la Cámara Denegado',
           description: 'Por favor, habilita los permisos de la cámara en tu navegador.',
         });
-      }
-    };
+    }
+  }, [stream, toast]);
 
-    if (hasCameraPermission === null) {
-      getCameraPermission();
+  useEffect(() => {
+    if (isOpen && hasCameraPermission !== false) {
+      startStream();
+    } else {
+      cleanupStream();
     }
     
+    // Final cleanup when the component unmounts completely
     return () => {
-      // Cleanup: stop video stream when component unmounts
-      if (videoRef.current && videoRef.current.srcObject) {
-        const stream = videoRef.current.srcObject as MediaStream;
-        stream.getTracks().forEach(track => track.stop());
-      }
+      cleanupStream();
     }
-
-  }, [toast, hasCameraPermission]);
+  }, [isOpen, hasCameraPermission, startStream, cleanupStream]);
 
   const handleCapture = () => {
     if (videoRef.current && canvasRef.current) {
@@ -62,12 +72,14 @@ export function CameraCapture({ onCapture, isProcessing }: CameraCaptureProps) {
         context.drawImage(video, 0, 0, video.videoWidth, video.videoHeight);
         const dataUri = canvas.toDataURL('image/jpeg');
         setCapturedImage(dataUri);
+        cleanupStream(); // Stop the stream after capture
       }
     }
   };
   
   const handleRetake = () => {
     setCapturedImage(null);
+    startStream(); // Restart the stream to take another picture
   };
 
   const handleConfirm = () => {
@@ -75,7 +87,7 @@ export function CameraCapture({ onCapture, isProcessing }: CameraCaptureProps) {
       onCapture(capturedImage);
     }
   };
-
+  
   if (hasCameraPermission === false) {
     return (
       <Alert variant="destructive">
@@ -87,7 +99,7 @@ export function CameraCapture({ onCapture, isProcessing }: CameraCaptureProps) {
     );
   }
   
-  if (hasCameraPermission === null) {
+  if (isOpen && hasCameraPermission === null) {
      return (
         <div className="flex items-center justify-center p-8">
             <Loader2 className="h-6 w-6 animate-spin mr-2" />
@@ -120,7 +132,7 @@ export function CameraCapture({ onCapture, isProcessing }: CameraCaptureProps) {
             </Button>
           </>
         ) : (
-          <Button onClick={handleCapture} className="w-16 h-16 rounded-full">
+          <Button onClick={handleCapture} className="w-16 h-16 rounded-full" disabled={!stream}>
             <Camera className="h-8 w-8" />
             <span className="sr-only">Capturar</span>
           </Button>

@@ -826,7 +826,11 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
                 </TabsContent>
                 <TabsContent value="camera">
                      <div className="py-4">
-                        <CameraCapture onCapture={handleUploadFromCamera} isProcessing={isProcessing}/>
+                        <CameraCapture 
+                            isOpen={isUploadDialogOpen}
+                            onCapture={handleUploadFromCamera} 
+                            isProcessing={isProcessing}
+                        />
                      </div>
                 </TabsContent>
             </Tabs>
