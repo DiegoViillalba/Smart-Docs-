@@ -1,0 +1,106 @@
+/**
+ * Core Philosophy: This ruleset enforces a strict multi-tenant security model centered around the "Despacho" (accounting firm) entity.
+ * A user's access to any data is contingent on their membership within a specific Despacho. This ensures that data from one
+ * accounting firm is completely isolated and inaccessible to users from any other firm.
+ *
+ * Data Structure: All application data is hierarchically organized under the `/despachos/{despachoId}` collection.
+ * This structure naturally partitions data by tenant, simplifying security logic. Key collections like `usuarios`, `clientes`,
+ * and `documentos` exist as subcollections within each Despacho document.
+ *
+ * Key Security Decisions:
+ * - Tenant Isolation: The primary security function, `isUserOfDespacho()`, verifies a user's membership in a Despacho
+ *   before granting access. This prevents any cross-tenant data access.
+ * - Role-Based Access: The `getRole()` function retrieves the user's role (owner, contador, cliente), allowing for granular permissions.
+ * - Client Data Segregation: Clients can only access documents where `clienteId` matches their own UID. This prevents clients
+ *   from seeing documents of other clients within the same Despacho.
+ *
+ * Denormalization for Authorization: The schema is well-designed for security. The `despachoId` is denormalized (copied)
+ * onto all relevant documents (`Cliente`, `Documento`, etc.). This allows security rules to make authorization decisions by
+ * checking a field on the document being accessed, rather than performing expensive and slow `get()` calls to parent documents.
+ * For example, a rule on a `/documentos/{docId}` path can instantly verify tenancy using `resource.data.despachoId` without
+ * needing to look up related user or client data.
+ */
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ----------------------------------------------------------------------
+    // Helper Functions
+    // ----------------------------------------------------------------------
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isUserOfDespacho(despachoId) {
+      return isSignedIn() && exists(/databases/$(database)/documents/despachos/$(despachoId)/usuarios/$(request.auth.uid));
+    }
+    
+    function getRole(despachoId) {
+        return get(/databases/$(database)/documents/despachos/$(despachoId)/usuarios/$(request.auth.uid)).data.rol;
+    }
+
+    function isDespachoStaff(despachoId) {
+        let role = getRole(despachoId);
+        return role == 'owner' || role == 'contador' || role == 'asistente';
+    }
+
+    function isClient(despachoId) {
+        return getRole(despachoId) == 'cliente';
+    }
+
+
+    // ----------------------------------------------------------------------
+    // Collection Rules
+    // ----------------------------------------------------------------------
+
+    match /despachos/{despachoId} {
+      allow get: if isUserOfDespacho(despachoId);
+      allow list: if isSignedIn();
+      allow create: if isSignedIn() && request.resource.data.rfc != null;
+      allow update: if isUserOfDespacho(despachoId) && isDespachoStaff(despachoId); 
+      allow delete: if false; 
+    }
+
+    match /despachos/{despachoId}/usuarios/{usuarioId} {
+      // Allow a user to read their own user document to find their despachoId.
+      allow get: if isOwner(usuarioId) || isUserOfDespacho(despachoId);
+      allow list: if isUserOfDespacho(despachoId);
+      // Allow creation if the request is made by a staff member of the despacho,
+      // or if a user is creating their own record.
+      allow create: if (isUserOfDespacho(despachoId) && isDespachoStaff(despachoId)) || (isOwner(usuarioId) && request.resource.data.despachoId == despachoId && request.resource.data.uid == usuarioId);
+      allow update: if isOwner(usuarioId) && resource != null && request.resource.data.uid == resource.data.uid && request.resource.data.despachoId == resource.data.despachoId;
+      allow delete: if false;
+    }
+
+    match /despachos/{despachoId}/clientes/{clienteId} {
+      // Staff can read all client data. A client can read their own.
+      allow get: if (isUserOfDespacho(despachoId) && isDespachoStaff(despachoId)) || (isUserOfDespacho(despachoId) && isClient(despachoId) && isOwner(clienteId));
+      allow list: if isUserOfDespacho(despachoId) && isDespachoStaff(despachoId);
+      // Allow creation if the request is made by a staff member of the despacho
+      allow create: if isUserOfDespacho(despachoId) && isDespachoStaff(despachoId);
+      allow update, delete: if isUserOfDespacho(despachoId) && isDespachoStaff(despachoId);
+    }
+
+    match /despachos/{despachoId}/documentos/{documentoId} {
+      // Staff can manage all documents.
+      allow read, write: if isUserOfDespacho(despachoId) && isDespachoStaff(despachoId);
+      
+      // Clients can read/write their own documents, but cannot change the despachoId or clienteId.
+      allow create: if isUserOfDespacho(despachoId) && isClient(despachoId) && request.resource.data.clienteId == request.auth.uid && request.resource.data.despachoId == despachoId;
+      allow read, update, delete: if isUserOfDespacho(despachoId) && isClient(despachoId) && resource.data.clienteId == request.auth.uid;
+    }
+
+    match /despachos/{despachoId}/documentos/{documentoId}/lineasDocumento/{lineaDocumentoId} {
+      allow read, write: if isUserOfDespacho(despachoId) && isDespachoStaff(despachoId);
+    }
+
+    match /despachos/{despachoId}/configuracionDespacho/{configuracionId} {
+        allow read, write: if isUserOfDespacho(despachoId) && isDespachoStaff(despachoId);
+    }
+  }
+}

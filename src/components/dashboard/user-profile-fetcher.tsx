@@ -1,7 +1,7 @@
 'use client';
 
 import { useUser, useFirebase } from "@/firebase";
-import { collection, getDocs, query, where, doc, setDoc, addDoc } from "firebase/firestore";
+import { collection, getDocs, query, where, doc, setDoc, addDoc, getDoc } from "firebase/firestore";
 import { useEffect, useState } from "react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../ui/card";
 import { Label } from "../ui/label";
@@ -127,15 +127,19 @@ export function UserProfileFetcher({ children }: { children: (despachoId: string
             let found = false;
 
             for (const despachoDoc of despachosSnapshot.docs) {
-                const usuariosRef = collection(firestore, `despachos/${despachoDoc.id}/usuarios`);
-                const userQuery = query(usuariosRef, where('uid', '==', user.uid));
-                const userSnapshot = await getDocs(userQuery);
-
-                if (!userSnapshot.empty) {
-                    const userData = userSnapshot.docs[0].data();
-                    setDespachoId(userData.despachoId);
-                    found = true;
-                    break; 
+                try {
+                    const userDocRef = doc(firestore, `despachos/${despachoDoc.id}/usuarios/${user.uid}`);
+                    const userDocSnap = await getDoc(userDocRef);
+                    
+                    if (userDocSnap.exists()) {
+                        const userData = userDocSnap.data();
+                        setDespachoId(userData.despachoId);
+                        found = true;
+                        break;
+                    }
+                } catch(e) {
+                    // This can fail due to security rules, which is expected. We just continue.
+                    // console.warn(`Could not check for user in despacho ${despachoDoc.id}. This is expected if user is not a member.`, e);
                 }
             }
             if (!found) {
@@ -153,7 +157,7 @@ export function UserProfileFetcher({ children }: { children: (despachoId: string
     }
 
     if (loading || isUserLoading) {
-        return <p>Cargando perfil de usuario...</p>;
+        return <div className="flex h-screen w-full items-center justify-center">Cargando perfil de usuario...</div>;
     }
 
     if (!despachoId && user) {
@@ -161,7 +165,7 @@ export function UserProfileFetcher({ children }: { children: (despachoId: string
     }
     
     if (!despachoId && !user) {
-         return <p>Inicia sesión para continuar.</p>;
+         return <div className="flex h-screen w-full items-center justify-center">Inicia sesión para continuar.</div>;
     }
 
     return <>{children(despachoId!)}</>;
