@@ -25,9 +25,10 @@ export default function HomePage() {
     );
   }
 
+  // The user is authenticated, render the main application layout which includes the sidebar.
   return (
-    <AppLayout>
-      <Dashboard />
-    </AppLayout>
+      <AppLayout>
+        <Dashboard />
+      </AppLayout>
   );
 }

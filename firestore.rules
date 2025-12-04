@@ -68,10 +68,10 @@ service cloud.firestore {
      */
     match /despachos/{despachoId} {
       allow get: if isUserOfDespacho(despachoId);
-      allow list: if false;
-      allow create: if false;
-      allow update: if false;
-      allow delete: if false;
+      allow list: if false; // Do not allow listing all despachos
+      allow create: if false; // Should be handled server-side
+      allow update: if false; // Should be handled server-side or by owner role
+      allow delete: if false; // Should be handled server-side
     }
 
     /**
@@ -84,11 +84,13 @@ service cloud.firestore {
      * @principle Restricts access to a user's own data tree, while allowing colleagues within the same firm to view profiles.
      */
     match /despachos/{despachoId}/usuarios/{usuarioId} {
-      allow get: if isOwner(usuarioId) || isUserOfDespacho(despachoId);
+      allow get: if isUserOfDespacho(despachoId);
       allow list: if isUserOfDespacho(despachoId);
+      // Allow user to create their own document, ensuring data consistency
       allow create: if isOwner(usuarioId) && request.resource.data.despachoId == despachoId && request.resource.data.uid == usuarioId;
+      // Allow user to update their own document, ensuring key fields are immutable
       allow update: if isOwner(usuarioId) && resource != null && request.resource.data.uid == resource.data.uid && request.resource.data.despachoId == resource.data.despachoId;
-      allow delete: if false;
+      allow delete: if false; // Deletions should be restricted
     }
 
     /**
@@ -99,10 +101,7 @@ service cloud.firestore {
      * @principle Enforces multi-tenancy by restricting all client data operations to users of the parent Despacho.
      */
     match /despachos/{despachoId}/clientes/{clienteId} {
-      allow get, list: if isUserOfDespacho(despachoId);
-      allow create: if isUserOfDespacho(despachoId) && request.resource.data.despachoId == despachoId;
-      allow update: if isUserOfDespacho(despachoId) && resource != null && request.resource.data.despachoId == resource.data.despachoId;
-      allow delete: if isUserOfDespacho(despachoId) && resource != null;
+      allow read, write: if isUserOfDespacho(despachoId);
     }
 
     /**
@@ -113,10 +112,7 @@ service cloud.firestore {
      * @principle Validates relational integrity by ensuring created/updated documents correctly reference their parent Despacho.
      */
     match /despachos/{despachoId}/documentos/{documentoId} {
-      allow get, list: if isUserOfDespacho(despachoId);
-      allow create: if isUserOfDespacho(despachoId) && request.resource.data.despachoId == despachoId;
-      allow update: if isUserOfDespacho(despachoId) && resource != null && request.resource.data.despachoId == resource.data.despachoId;
-      allow delete: if isUserOfDespacho(despachoId) && resource != null;
+      allow read, write: if isUserOfDespacho(despachoId);
     }
 
     /**
@@ -127,10 +123,7 @@ service cloud.firestore {
      * @principle Enforces multi-tenancy at a nested level, ensuring granular data is protected by the top-level tenant boundary.
      */
     match /despachos/{despachoId}/documentos/{documentoId}/lineasDocumento/{lineaDocumentoId} {
-      allow get, list: if isUserOfDespacho(despachoId);
-      allow create: if isUserOfDespacho(despachoId) && request.resource.data.despachoId == despachoId;
-      allow update: if isUserOfDespacho(despachoId) && resource != null && request.resource.data.despachoId == resource.data.despachoId;
-      allow delete: if isUserOfDespacho(despachoId) && resource != null;
+      allow read, write: if isUserOfDespacho(despachoId);
     }
 
     /**
@@ -141,10 +134,7 @@ service cloud.firestore {
      * @principle Restricts access to sensitive configuration data to members of the associated Despacho.
      */
     match /despachos/{despachoId}/configuracionDespacho/{configuracionId} {
-      allow get, list: if isUserOfDespacho(despachoId);
-      allow create: if isUserOfDespacho(despachoId) && request.resource.data.despachoId == despachoId;
-      allow update: if isUserOfDespacho(despachoId) && resource != null && request.resource.data.despachoId == resource.data.despachoId;
-      allow delete: if isUserOfDespacho(despachoId) && resource != null;
+        allow read, write: if isUserOfDespacho(despachoId);
     }
   }
 }
