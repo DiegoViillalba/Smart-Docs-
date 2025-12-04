@@ -110,7 +110,15 @@ export default function LoginPage() {
 
         if (querySnapshot.empty) {
             if (role === 'cliente') {
-                throw new Error("No se encontró un despacho con el RFC proporcionado. Verifica el RFC o contacta al despacho.");
+                toast({
+                    variant: 'destructive',
+                    title: 'Despacho no encontrado',
+                    description: "No se encontró un despacho con el RFC proporcionado. Verifica el RFC o contacta al despacho.",
+                });
+                setIsProcessing(false);
+                // We need to delete the created user as they can't be associated with a despacho
+                await newUser.delete();
+                return;
             }
             // Despacho doesn't exist, create it
             console.log(`Creating new despacho: ${despachoNombre}`);
@@ -165,11 +173,16 @@ export default function LoginPage() {
         });
       } catch (e: any) {
         console.error("Error during sign up process: ", e);
-        toast({
-            variant: 'destructive',
-            title: 'Error de registro',
-            description: e.message || 'No se pudo completar el registro.',
-        });
+        // Avoid showing a generic error if we already showed a specific one.
+        if (e.message.includes("No se encontró un despacho")) {
+            // This case is already handled by the toast above, so we just stop processing.
+        } else {
+             toast({
+                variant: 'destructive',
+                title: 'Error de registro',
+                description: e.message || 'No se pudo completar el registro.',
+            });
+        }
         setIsProcessing(false);
       }
     } else {
