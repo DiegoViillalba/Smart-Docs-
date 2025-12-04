@@ -11,7 +11,7 @@ import {
 } from '@/components/ui/card';
 import { Icons } from '@/components/icons';
 import { useAuth, useUser } from '@/firebase';
-import { initiateEmailSignIn, initiateEmailSignUp } from '@/firebase/non-blocking-login';
+import { initiateEmailSignUp, initiateEmailSignIn } from '@/firebase/non-blocking-login';
 import { addDocumentNonBlocking } from '@/firebase/non-blocking-updates';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
@@ -19,8 +19,9 @@ import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/hooks/use-toast';
 import { FirebaseError } from 'firebase/app';
-import { collection } from 'firebase/firestore';
+import { collection, doc, setDoc } from 'firebase/firestore';
 import { useFirestore } from '@/firebase/provider';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 
 // Hardcoded for now, in a real app this would be part of the signup flow
 const FAKE_DESPACHO_ID_A = 'despacho-a-123';
@@ -37,6 +38,7 @@ export default function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
+  const [role, setRole] = useState<'owner' | 'contador' | 'asistente'>('contador');
   const [isSignUp, setIsSignUp] = useState(false);
 
   useEffect(() => {
@@ -89,18 +91,21 @@ export default function LoginPage() {
     const createFirestoreUser = async () => {
         if (isSignUp && user && firestore) {
             console.log(`Creating Firestore entry for new user: ${user.uid}`);
-            const userRef = collection(firestore, `despachos/${FAKE_DESPACHO_ID_A}/usuarios`);
+            
+            // We use setDoc with the user's UID to ensure the document ID matches the auth UID
+            const userDocRef = doc(firestore, `despachos/${FAKE_DESPACHO_ID_A}/usuarios`, user.uid);
             
             const newUserDoc = {
                 uid: user.uid,
                 despachoId: FAKE_DESPACHO_ID_A, // Assign new users to a default despacho for now
                 nombre: name,
                 email: user.email,
-                rol: 'contador', // Default role for new sign-ups
+                rol: role,
             };
             
             // This is a non-blocking write. The user will be redirected while this happens.
-            await addDocumentNonBlocking(userRef, newUserDoc);
+            // We use setDoc here instead of addDoc because we want to define the document ID ourselves (the UID).
+            await setDoc(userDocRef, newUserDoc);
             
             // The main redirect is handled by the other useEffect watching the user state.
         }
@@ -122,6 +127,7 @@ export default function LoginPage() {
     setEmail('');
     setPassword('');
     setName('');
+    setRole('contador');
   }
 
   if (isUserLoading || (!isUserLoading && user)) {
@@ -147,17 +153,32 @@ export default function LoginPage() {
           </CardHeader>
           <CardContent className="space-y-4">
             {isSignUp && (
-              <div className="space-y-2">
-                <Label htmlFor="name">Nombre Completo</Label>
-                <Input
-                  id="name"
-                  type="text"
-                  placeholder="Tu nombre"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  required
-                />
-              </div>
+              <>
+                <div className="space-y-2">
+                  <Label htmlFor="name">Nombre Completo</Label>
+                  <Input
+                    id="name"
+                    type="text"
+                    placeholder="Tu nombre"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="role">Rol</Label>
+                  <Select onValueChange={(value) => setRole(value as any)} defaultValue={role}>
+                    <SelectTrigger id="role">
+                      <SelectValue placeholder="Selecciona un rol" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="owner">Owner</SelectItem>
+                      <SelectItem value="contador">Contador</SelectItem>
+                      <SelectItem value="asistente">Asistente</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </>
             )}
             <div className="space-y-2">
               <Label htmlFor="email">Correo Electrónico</Label>
