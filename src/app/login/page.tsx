@@ -106,7 +106,7 @@ export default function LoginPage() {
         const querySnapshot = await getDocs(q);
 
         let despachoId: string;
-        let userRole = role;
+        let finalUserRole = role;
 
         if (querySnapshot.empty) {
             if (role === 'cliente') {
@@ -122,7 +122,8 @@ export default function LoginPage() {
             };
             const despachoDocRef = await addDoc(despachosRef, newDespachoDoc);
             despachoId = despachoDocRef.id;
-            userRole = 'owner'; // First user of a new despacho is the owner
+            // The first user of a new despacho is the owner, unless a different staff role was selected.
+            finalUserRole = role === 'contador' || role === 'asistente' ? role : 'owner';
             
             const configDocRef = doc(firestore, `despachos/${despachoId}/configuracionDespacho`, 'main');
             await setDoc(configDocRef, {
@@ -143,10 +144,10 @@ export default function LoginPage() {
             despachoId: despachoId,
             nombre: name,
             email: newUser.email,
-            rol: userRole,
+            rol: finalUserRole,
         });
 
-        if (userRole === 'cliente') {
+        if (finalUserRole === 'cliente') {
             const clienteDocRef = doc(firestore, `despachos/${despachoId}/clientes`, newUser.uid);
             await setDoc(clienteDocRef, {
                 id: newUser.uid, // Use auth uid as client id
@@ -154,7 +155,7 @@ export default function LoginPage() {
                 razonSocial: name,
                 rfc: despachoRfc, // RFC provided during signup is the client's RFC
                 email: newUser.email,
-            });
+            }, { merge: true });
         }
         
         console.log("Firestore user and client (if applicable) documents created successfully.");
@@ -177,7 +178,13 @@ export default function LoginPage() {
         await signInWithEmailAndPassword(auth, email, password);
       } catch(e: any) {
         console.error("Sign in error:", e);
-        // The useEffect for userError will handle the toast
+        if (e.code === 'auth/invalid-credential') {
+            toast({
+                variant: 'destructive',
+                title: 'Credenciales incorrectas',
+                description: 'El correo electrónico o la contraseña no son válidos.',
+            });
+        }
         setIsProcessing(false);
       }
     }
@@ -285,5 +292,3 @@ export default function LoginPage() {
     </div>
   );
 }
-
-    
