@@ -39,7 +39,7 @@ import {
 import { Label } from '@/components/ui/label';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Separator } from '@/components/ui/separator';
-import { useState, ChangeEvent, useEffect } from 'react';
+import { useState, ChangeEvent, useEffect, useMemo } from 'react';
 import { useFirebase, useMemoFirebase } from '@/firebase';
 import { useCollection } from '@/firebase/firestore/use-collection';
 import { collection, query, where, doc } from 'firebase/firestore';
@@ -51,6 +51,8 @@ import { addDocumentNonBlocking, deleteDocumentNonBlocking, updateDocumentNonBlo
 import { useToast } from '@/hooks/use-toast';
 import { UserProfileFetcher, UserProfile } from '@/components/dashboard/user-profile-fetcher';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+
 
 const statusMap: {
   [key: string]: {
@@ -99,6 +101,72 @@ type Cliente = {
     id: string;
     razonSocial: string;
     [key: string]: any;
+}
+
+interface DocumentsTableProps {
+    documents: Documento[] | null;
+    isLoading: boolean;
+    isStaff: boolean;
+    onRowClick: (doc: Documento) => void;
+    getClientNameById: (clientId: string) => string;
+}
+
+function DocumentsTable({ documents, isLoading, isStaff, onRowClick, getClientNameById }: DocumentsTableProps) {
+    return (
+        <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Fecha</TableHead>
+                {isStaff && <TableHead>Cliente</TableHead>}
+                <TableHead>Tipo</TableHead>
+                <TableHead>Folio/Ticket</TableHead>
+                <TableHead className="text-center">Estado</TableHead>
+                <TableHead className="text-right">Total</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {isLoading && (
+                 <TableRow>
+                    <TableCell colSpan={isStaff ? 6 : 5} className="text-center">
+                        <div className="flex justify-center items-center p-4">
+                            <Loader2 className="h-6 w-6 animate-spin" /> <span className="ml-2">Cargando documentos...</span>
+                        </div>
+                    </TableCell>
+                 </TableRow>
+              )}
+              {!isLoading && documents && documents.map((doc) => {
+                const statusInfo = statusMap[doc.estatusOCR] || statusMap.pendiente;
+                return (
+                  <TableRow
+                    key={doc.id}
+                    className="cursor-pointer hover:bg-muted/50"
+                    onClick={() => onRowClick(doc)}
+                  >
+                    <TableCell>{formatDate(doc.fechaEmision || doc.fechaCompra)}</TableCell>
+                    {isStaff && <TableCell className="font-medium">{getClientNameById(doc.clienteId)}</TableCell>}
+                    <TableCell>{typeMap[doc.tipo] || doc.tipo}</TableCell>
+                    <TableCell className="font-mono text-xs">{doc.folio || doc.folioTicket}</TableCell>
+                    <TableCell className="text-center">
+                      <Badge variant={statusInfo.variant} className="capitalize">
+                        {statusInfo.text}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="text-right">
+                      {formatCurrency(doc.total || doc.montoTotal)}
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+               {!isLoading && (!documents || documents.length === 0) && (
+                 <TableRow>
+                    <TableCell colSpan={isStaff ? 6 : 5} className="text-center">
+                        No hay documentos para mostrar en esta categoría.
+                    </TableCell>
+                 </TableRow>
+              )}
+            </TableBody>
+          </Table>
+    );
 }
 
 function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
@@ -244,9 +312,8 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
             extractedData = await extractReceiptData({ documentDataUri: dataUri });
             docType = 'recibo';
         } else {
-            // Fallback for unclassified documents
-            extractedData = {};
-            docType = 'otro';
+             extractedData = {};
+            docType = category.toLowerCase();
         }
         
         setProcessingStatus("Guardando datos...");
@@ -285,7 +352,6 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
     return client?.razonSocial || clientId;
   };
   
-  const tableIsLoading = isLoading;
 
   const renderInvoiceFields = () => (
     <>
@@ -295,7 +361,7 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
               <Input id="fechaEmision" type="date" value={formatDate(selectedDoc?.fechaEmision)} onChange={(e) => handleSelectedDocChange('fechaEmision', e.target.value)} readOnly={!isStaff} />
           </div>
           <div className="space-y-2">
-              <Label htmlFor="folio">Folio</Label>
+              <Label htmlFor="folio">Folio Fiscal (UUID)</Label>
               <Input id="folio" value={selectedDoc?.folio || ''} onChange={(e) => handleSelectedDocChange('folio', e.target.value)} readOnly={!isStaff} />
           </div>
       </div>
@@ -403,6 +469,16 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
     }
   }
 
+  const filteredDocuments = useMemo(() => {
+    if (!documents) return { all: [], invoices: [], receipts: [], statements: [] };
+    return {
+        all: documents,
+        invoices: documents.filter(doc => doc.tipo === 'factura'),
+        receipts: documents.filter(doc => doc.tipo === 'recibo'),
+        statements: documents.filter(doc => doc.tipo === 'estado_cuenta')
+    };
+  }, [documents]);
+
   return (
     <>
       <PageHeader title="Documentos">
@@ -418,106 +494,60 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
         </div>
       </PageHeader>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Bandeja de Documentos</CardTitle>
-          <CardDescription>
-            {isStaff ? 'Filtra y gestiona todos los documentos contables.' : 'Aquí puedes ver todos tus documentos cargados.'}
-          </CardDescription>
-          {isStaff && <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-4">
-            <Input placeholder="Buscar por folio o cliente..." />
-            <Select>
-              <SelectTrigger>
-                <SelectValue placeholder="Filtrar por cliente" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">Todos los clientes</SelectItem>
-                {clients?.map(client => (
-                    <SelectItem key={client.id} value={client.id}>{client.razonSocial}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Select>
-              <SelectTrigger>
-                <SelectValue placeholder="Filtrar por tipo" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">Todos los tipos</SelectItem>
-                <SelectItem value="factura">Factura</SelectItem>
-                <SelectItem value="recibo">Recibo</SelectItem>
-                <SelectItem value="estado_cuenta">Estado de Cuenta</SelectItem>
-              </SelectContent>
-            </Select>
-            <Select>
-              <SelectTrigger>
-                <SelectValue placeholder="Filtrar por estado" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">Todos los estados</SelectItem>
-                <SelectItem value="listo">Listo</SelectItem>
-                <SelectItem value="procesando">Procesando</SelectItem>
-                <SelectItem value="pendiente">Pendiente</SelectItem>
-                <SelectItem value="error">Error</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>}
-        </CardHeader>
-        <CardContent>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Fecha</TableHead>
-                {isStaff && <TableHead>Cliente</TableHead>}
-                <TableHead>Tipo</TableHead>
-                <TableHead>Folio/Ticket</TableHead>
-                <TableHead className="text-center">Estado</TableHead>
-                <TableHead className="text-right">Total</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {tableIsLoading && (
-                 <TableRow>
-                    <TableCell colSpan={isStaff ? 6 : 5} className="text-center">
-                        <div className="flex justify-center items-center p-4">
-                            <Loader2 className="h-6 w-6 animate-spin" /> <span className="ml-2">Cargando documentos...</span>
-                        </div>
-                    </TableCell>
-                 </TableRow>
-              )}
-              {!tableIsLoading && documents && documents.map((doc) => {
-                const statusInfo = statusMap[doc.estatusOCR] || statusMap.pendiente;
-                return (
-                  <TableRow
-                    key={doc.id}
-                    className="cursor-pointer hover:bg-muted/50"
-                    onClick={() => handleRowClick(doc)}
-                  >
-                    <TableCell>{formatDate(doc.fechaEmision || doc.fechaCompra)}</TableCell>
-                    {isStaff && <TableCell className="font-medium">{getClientNameById(doc.clienteId)}</TableCell>}
-                    <TableCell>{typeMap[doc.tipo] || doc.tipo}</TableCell>
-                    <TableCell className="font-mono text-xs">{doc.folio || doc.folioTicket}</TableCell>
-                    <TableCell className="text-center">
-                      <Badge variant={statusInfo.variant} className="capitalize">
-                        {statusInfo.text}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="text-right">
-                      {formatCurrency(doc.total || doc.montoTotal)}
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-               {!tableIsLoading && (!documents || documents.length === 0) && (
-                 <TableRow>
-                    <TableCell colSpan={isStaff ? 6 : 5} className="text-center">
-                        No hay documentos para mostrar. ¡Carga el primero!
-                    </TableCell>
-                 </TableRow>
-              )}
-            </TableBody>
-          </Table>
-        </CardContent>
-      </Card>
+      <Tabs defaultValue="all">
+          <Card>
+            <CardHeader>
+                <CardTitle>Bandeja de Documentos</CardTitle>
+                <CardDescription>
+                {isStaff ? 'Filtra y gestiona todos los documentos contables.' : 'Aquí puedes ver todos tus documentos cargados.'}
+                </CardDescription>
+                <TabsList className='mt-4'>
+                    <TabsTrigger value="all">Todos</TabsTrigger>
+                    <TabsTrigger value="invoices">Facturas</TabsTrigger>
+                    <TabsTrigger value="receipts">Recibos</TabsTrigger>
+                    <TabsTrigger value="statements">Estados de Cuenta</TabsTrigger>
+                </TabsList>
+            </CardHeader>
+            <CardContent>
+                <TabsContent value="all">
+                    <DocumentsTable 
+                        documents={filteredDocuments.all} 
+                        isLoading={isLoading} 
+                        isStaff={isStaff} 
+                        onRowClick={handleRowClick} 
+                        getClientNameById={getClientNameById} 
+                    />
+                </TabsContent>
+                <TabsContent value="invoices">
+                    <DocumentsTable 
+                        documents={filteredDocuments.invoices} 
+                        isLoading={isLoading} 
+                        isStaff={isStaff} 
+                        onRowClick={handleRowClick} 
+                        getClientNameById={getClientNameById} 
+                    />
+                </TabsContent>
+                <TabsContent value="receipts">
+                     <DocumentsTable 
+                        documents={filteredDocuments.receipts} 
+                        isLoading={isLoading} 
+                        isStaff={isStaff} 
+                        onRowClick={handleRowClick} 
+                        getClientNameById={getClientNameById} 
+                    />
+                </TabsContent>
+                <TabsContent value="statements">
+                     <DocumentsTable 
+                        documents={filteredDocuments.statements} 
+                        isLoading={isLoading} 
+                        isStaff={isStaff} 
+                        onRowClick={handleRowClick} 
+                        getClientNameById={getClientNameById} 
+                    />
+                </TabsContent>
+            </CardContent>
+        </Card>
+      </Tabs>
       
       <Dialog open={isUploadDialogOpen} onOpenChange={setIsUploadDialogOpen}>
         <DialogContent>
