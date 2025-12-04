@@ -220,88 +220,61 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
     }
 
     setIsProcessing(true);
-    setProcessingStatus("Iniciando carga...");
-
+    
     try {
-        const storagePath = `despachos/${despachoId}/clientes/${clientIdForUpload}/${Date.now()}_${selectedFile.name}`;
-        const storageRef = ref(storage, storagePath);
+        setProcessingStatus("Leyendo archivo...");
+        const dataUri = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result as string);
+            reader.onerror = (error) => reject(error);
+            reader.readAsDataURL(selectedFile);
+        });
+
+        setProcessingStatus("Clasificando documento...");
+        const { category } = await summarizeAndClassifyDocument({ documentDataUri: dataUri });
         
-        setProcessingStatus("Subiendo archivo...");
-        const uploadTask = uploadBytesResumable(storageRef, selectedFile);
+        setProcessingStatus("Extrayendo información...");
+        let extractedData: any;
+        let docType = category.toLowerCase();
 
-        uploadTask.on('state_changed', 
-            (snapshot) => {
-                const progress = (snapshot.bytesTransferred / snapshot.totalBytes) * 100;
-                setProcessingStatus(`Subiendo... ${Math.round(progress)}%`);
-            }, 
-            (error) => {
-                console.error("Upload failed:", error);
-                toast({ variant: "destructive", title: "Error de Carga", description: "No se pudo subir el archivo a Storage." });
-                setIsProcessing(false);
-                setProcessingStatus('');
-            }, 
-            async () => {
-                const downloadURL = await getDownloadURL(uploadTask.snapshot.ref);
-                const dataUri = await new Promise<string>(resolve => {
-                    const reader = new FileReader();
-                    reader.onload = () => resolve(reader.result as string);
-                    reader.readAsDataURL(selectedFile);
-                });
+        if (docType === 'invoice' || docType === 'factura') {
+            extractedData = await extractInvoiceData({ documentDataUri: dataUri });
+            docType = 'factura';
+        } else if (docType === 'receipt' || docType === 'recibo') {
+            extractedData = await extractReceiptData({ documentDataUri: dataUri });
+            docType = 'recibo';
+        } else {
+            throw new Error(`Tipo de documento '${category}' no soportado.`);
+        }
+        
+        setProcessingStatus("Guardando datos...");
+        const newDoc = {
+            ...extractedData,
+            despachoId: despachoId,
+            clienteId: clientIdForUpload, 
+            tipo: docType,
+            origen: 'subido_por_usuario',
+            storagePath: `despachos/${despachoId}/clientes/${clientIdForUpload}/${Date.now()}_${selectedFile.name}`,
+            fileUrl: '', // Se omite la URL de descarga por ahora
+            estatusOCR: 'listo',
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+        };
 
-                try {
-                    setProcessingStatus("Clasificando documento...");
-                    const { category } = await summarizeAndClassifyDocument({ documentDataUri: dataUri });
-                    
-                    setProcessingStatus("Extrayendo información...");
-                    let extractedData: any;
-                    let docType = category.toLowerCase();
+        const collectionRef = collection(firestore, `despachos/${despachoId}/documentos`);
+        addDocumentNonBlocking(collectionRef, newDoc);
 
-                    if (docType === 'invoice' || docType === 'factura') {
-                        extractedData = await extractInvoiceData({ documentDataUri: dataUri });
-                        docType = 'factura';
-                    } else if (docType === 'receipt' || docType === 'recibo') {
-                        extractedData = await extractReceiptData({ documentDataUri: dataUri });
-                        docType = 'recibo';
-                    } else {
-                        throw new Error(`Tipo de documento '${category}' no soportado.`);
-                    }
-                    
-                    setProcessingStatus("Guardando datos...");
-                    const newDoc = {
-                        ...extractedData,
-                        despachoId: despachoId,
-                        clienteId: clientIdForUpload, 
-                        tipo: docType,
-                        origen: 'subido_por_usuario',
-                        storagePath: storagePath,
-                        fileUrl: downloadURL,
-                        estatusOCR: 'listo',
-                        createdAt: new Date().toISOString(),
-                        updatedAt: new Date().toISOString(),
-                    };
+        toast({ title: '¡Documento Procesado!', description: `Se ha extraído la información del documento tipo ${typeMap[docType] || docType}.` });
 
-                    const collectionRef = collection(firestore, `despachos/${despachoId}/documentos`);
-                    addDocumentNonBlocking(collectionRef, newDoc);
-
-                    toast({ title: '¡Documento Procesado!', description: `Se ha extraído la información del documento tipo ${docType}.` });
-
-                } catch (aiError: any) {
-                   console.error("AI processing error:", aiError);
-                   toast({ variant: "destructive", title: "Error de Procesamiento", description: aiError.message || "Gemini no pudo procesar el documento." });
-                } finally {
-                    setIsProcessing(false);
-                    setIsUploadDialogOpen(false);
-                    setSelectedFile(null);
-                    setSelectedClienteId('');
-                    setProcessingStatus('');
-                }
-            }
-        );
-    } catch (error) {
+    } catch (error: any) {
       console.error("Upload error:", error);
-      toast({ variant: "destructive", title: "Error de Carga", description: "Ocurrió un error inesperado al cargar el archivo." });
-      setIsProcessing(false);
-      setProcessingStatus('');
+      toast({ variant: "destructive", title: "Error de Carga", description: error.message || "Ocurrió un error inesperado al procesar el archivo." });
+    } finally {
+        setIsProcessing(false);
+        setIsUploadDialogOpen(false);
+        setSelectedFile(null);
+        setSelectedClienteId('');
+        setProcessingStatus('');
     }
   };
   
