@@ -53,6 +53,7 @@ import { useToast } from '@/hooks/use-toast';
 import { UserProfileFetcher, UserProfile } from '@/components/dashboard/user-profile-fetcher';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import * as XLSX from 'xlsx';
 
 
 const statusMap: {
@@ -183,6 +184,11 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
   const [isDetailDialogOpen, setIsDetailDialogOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [selectedClienteId, setSelectedClienteId] = useState<string>('');
+  
+  const [exportClient, setExportClient] = useState('all');
+  const [exportDocType, setExportDocType] = useState('all');
+  const [exportSearch, setExportSearch] = useState('');
+
 
   const despachoId = userProfile.despachoId;
   const isStaff = userProfile.rol !== 'cliente';
@@ -332,7 +338,6 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
             estatusOCR: 'listo',
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString(),
-            fileUrl: '', // Will be updated after upload
         };
 
         const collectionRef = collection(firestore, `despachos/${despachoId}/documentos`);
@@ -358,12 +363,84 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
     return client?.razonSocial || clientId;
   };
   
-  const handleExport = (format: 'csv' | 'excel') => {
-    toast({
-        title: `Exportación (${format.toUpperCase()})`,
-        description: `Función de exportación a ${format} pendiente de implementación.`
+  const handleExport = (format: 'csv' | 'xlsx') => {
+    if (!documents) {
+        toast({
+            variant: "destructive",
+            title: "No hay datos",
+            description: "No hay documentos para exportar."
+        });
+        return;
+    }
+
+    const filtered = documents.filter(doc => {
+        const clientMatch = exportClient === 'all' || doc.clienteId === exportClient;
+        const typeMatch = exportDocType === 'all' || doc.tipo === exportDocType;
+        const searchMatch = !exportSearch || 
+                              (doc.folio && doc.folio.includes(exportSearch)) || 
+                              (doc.folioTicket && doc.folioTicket.includes(exportSearch)) ||
+                              (doc.descripcionGeneral && doc.descripcionGeneral.toLowerCase().includes(exportSearch.toLowerCase()));
+        return clientMatch && typeMatch && searchMatch;
     });
-  }
+
+    if (filtered.length === 0) {
+        toast({
+            variant: "destructive",
+            title: "No se encontraron documentos",
+            description: "No hay documentos que coincidan con los filtros de exportación."
+        });
+        return;
+    }
+
+    let dataToExport: any[] = [];
+
+    filtered.forEach(doc => {
+        const baseData = {
+            ID: doc.id,
+            Cliente: getClientNameById(doc.clienteId),
+            Tipo: typeMap[doc.tipo] || doc.tipo,
+            Fecha: formatDate(doc.fechaEmision || doc.fechaCompra || doc.fechaFin),
+            Folio: doc.folio || doc.folioTicket || doc.cuentaNumero,
+            Subtotal: doc.subtotal,
+            IVA: doc.iva,
+            Total: doc.total || doc.montoTotal,
+            Moneda: doc.moneda,
+            FormaPago: doc.formaPago,
+            Origen: doc.origen,
+            EstatusOCR: doc.estatusOCR,
+        };
+
+        if (doc.tipo === 'estado_cuenta' && doc.movimientos) {
+            doc.movimientos.forEach((mov: any, index: number) => {
+                dataToExport.push({
+                    ...baseData,
+                    'Mov. ID': `${doc.id}-${index}`,
+                    'Mov. Fecha': formatDate(mov.fechaMovimiento),
+                    'Mov. Descripción': mov.descripcion,
+                    'Mov. Referencia': mov.referencia,
+                    'Mov. Monto': mov.monto,
+                    'Mov. Saldo Posterior': mov.saldoPosterior,
+                });
+            });
+        } else {
+            dataToExport.push(baseData);
+        }
+    });
+
+    const worksheet = XLSX.utils.json_to_sheet(dataToExport);
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, "Documentos");
+    
+    const fileName = `exportacion_documentos_${new Date().toISOString().split('T')[0]}.${format}`;
+    XLSX.writeFile(workbook, fileName);
+
+    toast({
+        title: "¡Exportación Exitosa!",
+        description: `${filtered.length} documentos han sido exportados a ${fileName}.`
+    });
+
+    setIsExportDialogOpen(false);
+  };
 
   const renderInvoiceFields = () => (
     <>
@@ -587,7 +664,7 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
                 <div className="grid gap-4 py-4">
                      <div className="space-y-2">
                         <Label htmlFor="export-client">Cliente</Label>
-                        <Select>
+                        <Select value={exportClient} onValueChange={setExportClient}>
                             <SelectTrigger id="export-client">
                                 <SelectValue placeholder="Todos los clientes" />
                             </SelectTrigger>
@@ -601,7 +678,7 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
                     </div>
                      <div className="space-y-2">
                         <Label htmlFor="export-doctype">Tipo de Documento</Label>
-                        <Select>
+                        <Select value={exportDocType} onValueChange={setExportDocType}>
                             <SelectTrigger id="export-doctype">
                                 <SelectValue placeholder="Todos los tipos" />
                             </SelectTrigger>
@@ -615,7 +692,7 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
                     </div>
                     <div className="space-y-2">
                         <Label htmlFor="export-search">Buscar por folio o descripción</Label>
-                        <Input id="export-search" placeholder="Escribe para buscar..."/>
+                        <Input id="export-search" placeholder="Escribe para buscar..." value={exportSearch} onChange={(e) => setExportSearch(e.target.value)}/>
                     </div>
                 </div>
                 <DialogFooter>
@@ -623,7 +700,7 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
                         <FileDown className="mr-2 h-4 w-4" />
                         Exportar a CSV
                     </Button>
-                    <Button onClick={() => handleExport('excel')}>
+                    <Button onClick={() => handleExport('xlsx')}>
                         <FileDown className="mr-2 h-4 w-4" />
                         Exportar a Excel
                     </Button>
@@ -749,13 +826,7 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
                                     <AccordionTrigger>Ver Documento Original</AccordionTrigger>
                                     <AccordionContent>
                                         <div className="bg-muted/50 rounded-lg overflow-hidden h-[65vh]">
-                                            {selectedDoc.fileUrl ? (
-                                                <iframe src={selectedDoc.fileUrl} className="w-full h-full" title="Vista previa del documento"></iframe>
-                                            ) : (
-                                                <div className="flex items-center justify-center h-full text-muted-foreground">
-                                                    <p>No hay vista previa disponible.</p>
-                                                </div>
-                                            )}
+                                            <p className='text-center text-muted-foreground p-4'>La vista previa del documento original ha sido deshabilitada temporalmente.</p>
                                         </div>
                                     </AccordionContent>
                                 </AccordionItem>
