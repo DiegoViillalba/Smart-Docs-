@@ -42,9 +42,9 @@ function ClientesContent({ userProfile }: { userProfile: UserProfile }) {
   const isStaff = userProfile.rol !== 'cliente';
 
   const clientsQuery = useMemoFirebase(() => {
-    if (!firestore || !despachoId) return null;
+    if (!firestore || !despachoId || !isStaff) return null; // Do not query if not staff
     return query(collection(firestore, `despachos/${despachoId}/clientes`));
-  }, [firestore, despachoId]);
+  }, [firestore, despachoId, isStaff]);
 
   const { data: clients, isLoading } = useCollection(clientsQuery);
 
@@ -127,56 +127,65 @@ function ClientesContent({ userProfile }: { userProfile: UserProfile }) {
     }
   };
 
+  if (!isStaff) {
+    return (
+        <Card>
+            <CardHeader>
+                <CardTitle>Acceso Restringido</CardTitle>
+                <CardDescription>Esta sección solo está disponible para el personal del despacho.</CardDescription>
+            </CardHeader>
+        </Card>
+    )
+  }
+
   return (
     <>
       <PageHeader title="Clientes">
-        {isStaff && (
-          <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
-            <DialogTrigger asChild>
-              <Button>
-                <PlusCircle className="mr-2 h-4 w-4" />
-                Agregar Cliente
-              </Button>
-            </DialogTrigger>
-            <DialogContent>
-              <DialogHeader>
-                <DialogTitle>Agregar Nuevo Cliente</DialogTitle>
-                <DialogDescription>
-                  Introduce los datos del nuevo cliente. Se creará una cuenta para que pueda iniciar sesión.
-                </DialogDescription>
-              </DialogHeader>
-              <div className="grid gap-4 py-4">
-                <div className="space-y-2">
-                  <Label htmlFor="razonSocial">Razón Social</Label>
-                  <Input id="razonSocial" value={newClient.razonSocial} onChange={handleInputChange} placeholder="Nombre completo o razón social"/>
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="rfc">RFC</Label>
-                  <Input id="rfc" value={newClient.rfc} onChange={handleInputChange} placeholder="XAXX010101000"/>
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="email">Email de Acceso</Label>
-                  <Input id="email" type="email" value={newClient.email} onChange={handleInputChange} placeholder="contacto@cliente.com"/>
-                </div>
-                 <div className="space-y-2">
-                  <Label htmlFor="password">Contraseña</Label>
-                  <Input id="password" type="password" value={newClient.password} onChange={handleInputChange} placeholder="Mínimo 6 caracteres"/>
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="telefono">Teléfono</Label>
-                  <Input id="telefono" value={newClient.telefono} onChange={handleInputChange} placeholder="55 1234 5678"/>
-                </div>
+        <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
+          <DialogTrigger asChild>
+            <Button>
+              <PlusCircle className="mr-2 h-4 w-4" />
+              Agregar Cliente
+            </Button>
+          </DialogTrigger>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Agregar Nuevo Cliente</DialogTitle>
+              <DialogDescription>
+                Introduce los datos del nuevo cliente. Se creará una cuenta para que pueda iniciar sesión.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="grid gap-4 py-4">
+              <div className="space-y-2">
+                <Label htmlFor="razonSocial">Razón Social</Label>
+                <Input id="razonSocial" value={newClient.razonSocial} onChange={handleInputChange} placeholder="Nombre completo o razón social"/>
               </div>
-              <DialogFooter>
-                <Button variant="outline" onClick={() => setIsDialogOpen(false)}>Cancelar</Button>
-                <Button onClick={handleAddClient} disabled={isSaving}>
-                  {isSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin"/>}
-                  Guardar Cliente
-                </Button>
-              </DialogFooter>
-            </DialogContent>
-          </Dialog>
-        )}
+              <div className="space-y-2">
+                <Label htmlFor="rfc">RFC</Label>
+                <Input id="rfc" value={newClient.rfc} onChange={handleInputChange} placeholder="XAXX010101000"/>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="email">Email de Acceso</Label>
+                <Input id="email" type="email" value={newClient.email} onChange={handleInputChange} placeholder="contacto@cliente.com"/>
+              </div>
+               <div className="space-y-2">
+                <Label htmlFor="password">Contraseña</Label>
+                <Input id="password" type="password" value={newClient.password} onChange={handleInputChange} placeholder="Mínimo 6 caracteres"/>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="telefono">Teléfono</Label>
+                <Input id="telefono" value={newClient.telefono} onChange={handleInputChange} placeholder="55 1234 5678"/>
+              </div>
+            </div>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setIsDialogOpen(false)}>Cancelar</Button>
+              <Button onClick={handleAddClient} disabled={isSaving}>
+                {isSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin"/>}
+                Guardar Cliente
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       </PageHeader>
       
       <Card>
