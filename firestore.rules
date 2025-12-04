@@ -69,7 +69,9 @@ service cloud.firestore {
     match /despachos/{despachoId}/usuarios/{usuarioId} {
       allow get: if isUserOfDespacho(despachoId);
       allow list: if isUserOfDespacho(despachoId);
-      allow create: if isOwner(usuarioId) && request.resource.data.despachoId == despachoId && request.resource.data.uid == usuarioId;
+      // Allow creation if the request is made by a staff member of the despacho,
+      // or if a user is creating their own record.
+      allow create: if (isUserOfDespacho(despachoId) && isDespachoStaff(despachoId)) || (isOwner(usuarioId) && request.resource.data.despachoId == despachoId && request.resource.data.uid == usuarioId);
       allow update: if isOwner(usuarioId) && resource != null && request.resource.data.uid == resource.data.uid && request.resource.data.despachoId == resource.data.despachoId;
       allow delete: if false;
     }
@@ -99,5 +101,3 @@ service cloud.firestore {
     }
   }
 }
-
-    
