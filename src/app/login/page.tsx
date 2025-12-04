@@ -11,7 +11,6 @@ import {
 } from '@/components/ui/card';
 import { Icons } from '@/components/icons';
 import { useAuth, useUser } from '@/firebase';
-import { initiateEmailSignUp, initiateEmailSignIn } from '@/firebase/non-blocking-login';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { Label } from '@/components/ui/label';
@@ -20,6 +19,7 @@ import { useToast } from '@/hooks/use-toast';
 import { collection, doc, setDoc, getDocs, query, where, addDoc } from 'firebase/firestore';
 import { useFirestore } from '@/firebase/provider';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { createUserWithEmailAndPassword, signInWithEmailAndPassword } from 'firebase/auth';
 
 export default function LoginPage() {
   const auth = useAuth();
@@ -54,9 +54,9 @@ export default function LoginPage() {
     }
   }, [userError, toast]);
   
-  const handleAuthAction = () => {
+  const handleAuthAction = async () => {
     setIsProcessing(true);
-    if (!auth || !email || !password) {
+    if (!auth || !firestore || !email || !password) {
       toast({
         variant: 'destructive',
         title: 'Campos requeridos',
@@ -76,83 +76,91 @@ export default function LoginPage() {
         setIsProcessing(false);
         return;
       }
-      initiateEmailSignUp(auth, email, password);
+      // --- Sign Up Logic ---
+      try {
+        const userCredential = await createUserWithEmailAndPassword(auth, email, password);
+        const newUser = userCredential.user;
+        
+        console.log(`Processing Firestore entry for new user: ${newUser.uid}`);
+        
+        const despachosRef = collection(firestore, 'despachos');
+        const q = query(despachosRef, where("rfc", "==", despachoRfc));
+        const querySnapshot = await getDocs(q);
+
+        let despachoId: string;
+        let userRole = role;
+
+        if (querySnapshot.empty) {
+            // Despacho doesn't exist, create it
+            console.log(`Creating new despacho: ${despachoNombre}`);
+            const newDespachoDoc = {
+                nombre: despachoNombre,
+                rfc: despachoRfc,
+                createdAt: new Date().toISOString(),
+                plan: 'demo',
+            };
+            const despachoDocRef = await addDoc(despachosRef, newDespachoDoc);
+            despachoId = despachoDocRef.id;
+            userRole = 'owner'; // First user of a new despacho is the owner
+            
+            // Create default configuration for the new despacho
+            const configDocRef = doc(firestore, `despachos/${despachoId}/configuracionDespacho`, 'main');
+            await setDoc(configDocRef, {
+                despachoId: despachoId,
+                cuentasContables: ["Ingresos por servicios", "Gastos de oficina", "Impuestos por pagar"],
+                periodosActivos: [],
+                parametrosExcel: ""
+            });
+
+        } else {
+            // Despacho exists, use its ID
+            despachoId = querySnapshot.docs[0].id;
+            console.log(`Associating user with existing despacho: ${despachoId}`);
+        }
+
+        const userDocRef = doc(firestore, `despachos/${despachoId}/usuarios`, newUser.uid);
+        
+        const newUserDoc = {
+            uid: newUser.uid,
+            despachoId: despachoId,
+            nombre: name,
+            email: newUser.email,
+            rol: userRole,
+        };
+        
+        await setDoc(userDocRef, newUserDoc);
+        console.log("Firestore user document created successfully.");
+        // Redirect is handled by the main useEffect watching user state
+        toast({
+          title: '¡Cuenta Creada!',
+          description: 'Tu cuenta se ha creado exitosamente. Serás redirigido.',
+        });
+      } catch (e: any) {
+        console.error("Error during sign up process: ", e);
+        toast({
+            variant: 'destructive',
+            title: 'Error de registro',
+            description: e.message || 'No se pudo completar el registro.',
+        });
+        setIsProcessing(false);
+      }
+      // No need to set isProcessing to false here, redirection will unmount the component
     } else {
-      initiateEmailSignIn(auth, email, password);
+      // --- Sign In Logic ---
+      try {
+        await signInWithEmailAndPassword(auth, email, password);
+        // Redirection is handled by useEffect
+      } catch(e: any) {
+        console.error("Sign in error:", e);
+        toast({
+          variant: 'destructive',
+          title: 'Error de inicio de sesión',
+          description: 'Credenciales incorrectas o ha ocurrido un error.',
+        });
+        setIsProcessing(false);
+      }
     }
   };
-  
-  useEffect(() => {
-    const createFirestoreUserAndDespacho = async () => {
-        if (isSignUp && user && firestore && !isProcessing) {
-            console.log(`Processing Firestore entry for new user: ${user.uid}`);
-            
-            try {
-                const despachosRef = collection(firestore, 'despachos');
-                const q = query(despachosRef, where("rfc", "==", despachoRfc));
-                const querySnapshot = await getDocs(q);
-
-                let despachoId: string;
-                let userRole = role;
-
-                if (querySnapshot.empty) {
-                    // Despacho doesn't exist, create it
-                    console.log(`Creating new despacho: ${despachoNombre}`);
-                    const newDespachoDoc = {
-                        nombre: despachoNombre,
-                        rfc: despachoRfc,
-                        createdAt: new Date().toISOString(),
-                        plan: 'demo',
-                    };
-                    const despachoDocRef = await addDoc(despachosRef, newDespachoDoc);
-                    despachoId = despachoDocRef.id;
-                    userRole = 'owner'; // First user of a new despacho is the owner
-                    
-                    // Create default configuration for the new despacho
-                    const configDocRef = doc(firestore, `despachos/${despachoId}/configuracionDespacho`, 'main');
-                    await setDoc(configDocRef, {
-                        despachoId: despachoId,
-                        cuentasContables: ["Ingresos por servicios", "Gastos de oficina", "Impuestos por pagar"],
-                        periodosActivos: [],
-                        parametrosExcel: ""
-                    });
-
-                } else {
-                    // Despacho exists, use its ID
-                    despachoId = querySnapshot.docs[0].id;
-                    console.log(`Associating user with existing despacho: ${despachoId}`);
-                }
-
-                const userDocRef = doc(firestore, `despachos/${despachoId}/usuarios`, user.uid);
-                
-                const newUserDoc = {
-                    uid: user.uid,
-                    despachoId: despachoId,
-                    nombre: name,
-                    email: user.email,
-                    rol: userRole, // Assign owner if new, or selected role if existing
-                };
-                
-                await setDoc(userDocRef, newUserDoc);
-                console.log("Firestore user document created successfully.");
-                // Redirect is handled by the main useEffect watching user state
-            } catch(e) {
-                console.error("Error creating user/despacho document: ", e);
-                toast({
-                    variant: 'destructive',
-                    title: 'Error de registro',
-                    description: 'No se pudo crear el registro en la base de datos.',
-                });
-            } finally {
-                setIsProcessing(false);
-            }
-        }
-    };
-    if (isSignUp && user && !isUserLoading) {
-      createFirestoreUserAndDespacho();
-    }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user, isUserLoading, isSignUp]);
 
   const toggleAuthMode = () => {
     setIsSignUp(!isSignUp);
@@ -211,7 +219,6 @@ export default function LoginPage() {
                     <SelectContent>
                       <SelectItem value="contador">Contador</SelectItem>
                       <SelectItem value="asistente">Asistente</SelectItem>
-                      <SelectItem value="owner">Owner (si creas un nuevo despacho, este será tu rol)</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
