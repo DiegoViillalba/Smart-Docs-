@@ -34,16 +34,8 @@ import {
   DialogTitle,
   DialogDescription,
   DialogFooter,
+  DialogClose
 } from '@/components/ui/dialog';
-import {
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-  SheetDescription,
-  SheetFooter,
-  SheetClose,
-} from '@/components/ui/sheet';
 import { Label } from '@/components/ui/label';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Separator } from '@/components/ui/separator';
@@ -111,7 +103,7 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
   const [isProcessing, setIsProcessing] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [selectedDoc, setSelectedDoc] = useState<Documento | null>(null);
-  const [isDetailSheetOpen, setIsDetailSheetOpen] = useState(false);
+  const [isDetailDialogOpen, setIsDetailDialogOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [selectedClienteId, setSelectedClienteId] = useState<string>('');
 
@@ -154,7 +146,7 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
 
   const handleRowClick = (doc: Documento) => {
     setSelectedDoc(doc);
-    setIsDetailSheetOpen(true);
+    setIsDetailDialogOpen(true);
   };
 
   const handleSelectedDocChange = (field: string, value: any) => {
@@ -185,7 +177,7 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
     
     setTimeout(() => {
         setIsSaving(false);
-        setIsDetailSheetOpen(false);
+        setIsDetailDialogOpen(false);
     }, 1000);
   };
 
@@ -203,7 +195,7 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
     
     setTimeout(() => {
         setIsSaving(false);
-        setIsDetailSheetOpen(false);
+        setIsDetailDialogOpen(false);
         setSelectedDoc(null);
     }, 1000);
   }
@@ -455,18 +447,18 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
         </DialogContent>
       </Dialog>
 
-      <Sheet open={isDetailSheetOpen} onOpenChange={setIsDetailSheetOpen}>
-        <SheetContent className="sm:max-w-2xl w-full">
+      <Dialog open={isDetailDialogOpen} onOpenChange={setIsDetailDialogOpen}>
+        <DialogContent className="sm:max-w-2xl w-full">
             {selectedDoc ? (
                 <>
-                    <SheetHeader>
-                        <SheetTitle>Detalles del Documento</SheetTitle>
-                        <SheetDescription>
-                            Edita la información extraída por el modelo o clasifica manualmente el documento. Folio: {selectedDoc.folio || 'N/A'}
-                        </SheetDescription>
-                    </SheetHeader>
-                    <ScrollArea className="h-[calc(100%-120px)]">
-                        <div className="grid gap-4 py-4 px-1">
+                    <DialogHeader>
+                        <DialogTitle>Detalles del Documento</DialogTitle>
+                        <DialogDescription>
+                            Edita la información extraída por el modelo o clasifica manually el documento. Folio: {selectedDoc.folio || 'N/A'}
+                        </DialogDescription>
+                    </DialogHeader>
+                    <div className="max-h-[70vh] overflow-y-auto p-1">
+                        <div className="grid gap-4 py-4">
                             <div className="grid grid-cols-4 items-center gap-4">
                                 <Label htmlFor="confidenceScore" className="text-right">Certeza (AI)</Label>
                                 <Input id="confidenceScore" value={(selectedDoc.confidenceScore || 0) * 100 + '%'} readOnly className="col-span-3 bg-muted" />
@@ -577,29 +569,29 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
                                 <Input value={selectedDoc.storagePath || ''} readOnly className="bg-muted text-xs" />
                             </div>
                         </div>
-                    </ScrollArea>
-                    {isStaff && <SheetFooter className='pt-4'>
+                    </div>
+                    {isStaff && <DialogFooter className='pt-4'>
                         <Button variant="destructive" onClick={handleDeleteDocument} disabled={isSaving}>
                            {isSaving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Trash2 className="mr-2 h-4 w-4" />} 
                            Eliminar
                         </Button>
                         <div className="flex-grow"></div>
-                        <SheetClose asChild>
+                        <DialogClose asChild>
                             <Button variant="outline">Cancelar</Button>
-                        </SheetClose>
+                        </DialogClose>
                         <Button onClick={handleUpdateDocument} disabled={isSaving}>
                             {isSaving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
                             Guardar Cambios
                         </Button>
-                    </SheetFooter>}
+                    </DialogFooter>}
                 </>
             ) : (
                 <div className="flex items-center justify-center h-full">
                     <p>Selecciona un documento para ver sus detalles.</p>
                 </div>
             )}
-        </SheetContent>
-      </Sheet>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }
@@ -612,5 +604,3 @@ export default function DocumentosPage() {
         </UserProfileFetcher>
     );
 }
-
-    
