@@ -18,13 +18,14 @@ import { Label } from "@/components/ui/label";
 import { UserProfileFetcher } from "@/components/dashboard/user-profile-fetcher";
 import { useFirebase, useMemoFirebase } from "@/firebase";
 import { useCollection } from "@/firebase/firestore/use-collection";
-import { collection, query } from "firebase/firestore";
+import { collection, query, doc, writeBatch } from "firebase/firestore";
 import { useState } from "react";
 import { useToast } from "@/hooks/use-toast";
-import { createClient } from "@/ai/flows/create-client";
+import { createUserWithEmailAndPassword } from "firebase/auth";
+
 
 function ClientesContent({ despachoId }: { despachoId: string }) {
-  const { firestore } = useFirebase();
+  const { firestore, auth: authService } = useFirebase(); // Renamed auth to authService to avoid conflict
   const { toast } = useToast();
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -34,7 +35,6 @@ function ClientesContent({ despachoId }: { despachoId: string }) {
     rfc: '',
     email: '',
     telefono: '',
-    notas: '',
     password: '',
   });
 
@@ -59,13 +59,49 @@ function ClientesContent({ despachoId }: { despachoId: string }) {
       });
       return;
     }
+     if (!authService || !firestore) {
+      toast({
+        variant: "destructive",
+        title: "Error de inicialización",
+        description: "Los servicios de Firebase no están disponibles. Refresca la página."
+      });
+      return;
+    }
     setIsSaving(true);
     
     try {
-        await createClient({
+        // We cannot use the current user's auth context for this, so we need a temporary one.
+        // This is not ideal, but it's the client-side way to create a user.
+        const tempAuth = authService;
+        const userCredential = await createUserWithEmailAndPassword(tempAuth, newClient.email, newClient.password);
+        const user = userCredential.user;
+        const uid = user.uid;
+
+        // Use a batch to ensure atomic writes
+        const batch = writeBatch(firestore);
+
+        // 2. Create the user document in the 'usuarios' subcollection
+        const userDocRef = doc(firestore, `despachos/${despachoId}/usuarios/${uid}`);
+        batch.set(userDocRef, {
+            uid: uid,
             despachoId: despachoId,
-            ...newClient
+            nombre: newClient.razonSocial,
+            email: newClient.email,
+            rol: 'cliente',
         });
+
+        // 3. Create the client document in the 'clientes' subcollection
+        const clienteDocRef = doc(firestore, `despachos/${despachoId}/clientes/${uid}`);
+        batch.set(clienteDocRef, {
+            id: uid,
+            despachoId: despachoId,
+            razonSocial: newClient.razonSocial,
+            rfc: newClient.rfc,
+            email: newClient.email,
+            telefono: newClient.telefono || '',
+        });
+
+        await batch.commit();
 
         toast({
           title: "Cliente creado",
@@ -74,14 +110,21 @@ function ClientesContent({ despachoId }: { despachoId: string }) {
         
         setIsSaving(false);
         setIsDialogOpen(false);
-        setNewClient({ razonSocial: '', rfc: '', email: '', telefono: '', notas: '', password: '' });
+        setNewClient({ razonSocial: '', rfc: '', email: '', telefono: '', password: '' });
 
     } catch (error: any) {
         console.error("Error creating client:", error);
+        let description = "No se pudo crear el cliente. Inténtalo de nuevo.";
+        if (error.code === 'auth/email-already-in-use') {
+            description = "El correo electrónico ya está en uso por otro usuario.";
+        } else if (error.code === 'auth/weak-password') {
+            description = "La contraseña es demasiado débil. Debe tener al menos 6 caracteres.";
+        }
+        
         toast({
             variant: "destructive",
             title: "Error al crear cliente",
-            description: error.message || "No se pudo crear el cliente. Inténtalo de nuevo."
+            description: description,
         });
         setIsSaving(false);
     }
@@ -114,12 +157,12 @@ function ClientesContent({ despachoId }: { despachoId: string }) {
                 <Input id="rfc" value={newClient.rfc} onChange={handleInputChange} placeholder="XAXX010101000"/>
               </div>
               <div className="space-y-2">
-                <Label htmlFor="email">Email</Label>
+                <Label htmlFor="email">Email de Acceso</Label>
                 <Input id="email" type="email" value={newClient.email} onChange={handleInputChange} placeholder="contacto@cliente.com"/>
               </div>
                <div className="space-y-2">
                 <Label htmlFor="password">Contraseña</Label>
-                <Input id="password" type="password" value={newClient.password} onChange={handleInputChange} placeholder="••••••••"/>
+                <Input id="password" type="password" value={newClient.password} onChange={handleInputChange} placeholder="Mínimo 6 caracteres"/>
               </div>
               <div className="space-y-2">
                 <Label htmlFor="telefono">Teléfono</Label>
