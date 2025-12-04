@@ -37,9 +37,9 @@ const ExtractReceiptDataOutputSchema = z.object({
     subtotal: z.number().describe("El subtotal antes de impuestos.").optional(),
     iva: z.number().describe("El monto total de IVA.").optional(),
     otrosImpuestos: z.number().describe("Otros impuestos.").optional(),
-    formaPago: z.string().describe("La forma de pago (ej. 'Efectivo', 'Tarjeta de crédito').").optional(),
+    formaPago: z.string().describe("La forma de pago (ej. 'Efectivo', 'Tarjeta de crédito', 'Transferencia').").optional(),
     referenciaPago: z.string().describe("Referencia del pago, como los últimos 4 dígitos de la tarjeta.").optional(),
-    folioTicket: z.string().describe("El folio o número del ticket.").optional(),
+    folioTicket: z.string().describe("El folio, número del ticket o folio para facturación.").optional(),
     descripcionGeneral: z.string().describe("Una descripción general de la compra.").optional(),
     lineas: z.array(ReceiptLineItemSchema).describe("Lista de artículos en el recibo.").optional(),
     ubicacionComercio: z.string().describe("La dirección o ubicación del comercio.").optional(),
@@ -63,7 +63,7 @@ const extractReceiptDataPrompt = ai.definePrompt({
   output: {schema: ExtractReceiptDataOutputSchema},
   prompt: `You are an expert accounting assistant in Mexico. Your task is to extract structured information from the provided document, which is a sales receipt (recibo o ticket de compra).
 
-Analyze the document carefully and extract the following fields. If a field is not present, do not include it in the output. Extract all line items if available.
+Analyze the document carefully and extract the following fields. Pay special attention to the ticket folio ('folioTicket'), which might be labeled as "Folio para Factura", and the payment method ('formaPago'). If a field is not present, do not include it in the output. Extract all line items if available.
 
 Document: {{media url=documentDataUri}}
 

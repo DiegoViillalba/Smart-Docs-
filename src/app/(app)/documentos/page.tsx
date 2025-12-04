@@ -210,7 +210,7 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
   const handleUpload = async () => {
     const clientIdForUpload = isStaff ? selectedClienteId : userProfile.uid;
 
-    if (!selectedFile || !firestore || !storage || !userProfile) {
+    if (!selectedFile || !firestore || !userProfile) {
         toast({ variant: "destructive", title: "Error", description: "Faltan dependencias para la carga." });
         return;
     };
@@ -244,7 +244,9 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
             extractedData = await extractReceiptData({ documentDataUri: dataUri });
             docType = 'recibo';
         } else {
-            throw new Error(`Tipo de documento '${category}' no soportado.`);
+            // Fallback for unclassified documents
+            extractedData = {};
+            docType = 'otro';
         }
         
         setProcessingStatus("Guardando datos...");
@@ -255,7 +257,6 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
             tipo: docType,
             origen: 'subido_por_usuario',
             storagePath: `despachos/${despachoId}/clientes/${clientIdForUpload}/${Date.now()}_${selectedFile.name}`,
-            fileUrl: '', // Se omite la URL de descarga por ahora
             estatusOCR: 'listo',
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString(),
@@ -354,14 +355,20 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
                   <Input id="fechaCompra" type="date" value={formatDate(selectedDoc?.fechaCompra)} onChange={(e) => handleSelectedDocChange('fechaCompra', e.target.value)} readOnly={!isStaff} />
               </div>
               <div className="space-y-2">
-                  <Label htmlFor="horaCompra">Hora Compra</Label>
-                  <Input id="horaCompra" type="time" value={selectedDoc?.horaCompra || ''} onChange={(e) => handleSelectedDocChange('horaCompra', e.target.value)} readOnly={!isStaff} />
+                  <Label htmlFor="comercioNombre">Comercio</Label>
+                  <Input id="comercioNombre" value={selectedDoc?.comercioNombre || ''} onChange={(e) => handleSelectedDocChange('comercioNombre', e.target.value)} readOnly={!isStaff} />
               </div>
           </div>
-          <div className="space-y-2">
-              <Label htmlFor="comercioNombre">Comercio</Label>
-              <Input id="comercioNombre" value={selectedDoc?.comercioNombre || ''} onChange={(e) => handleSelectedDocChange('comercioNombre', e.target.value)} readOnly={!isStaff} />
-          </div>
+           <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-2">
+                    <Label htmlFor="folioTicket">Folio del Ticket</Label>
+                    <Input id="folioTicket" value={selectedDoc?.folioTicket || ''} onChange={(e) => handleSelectedDocChange('folioTicket', e.target.value)} readOnly={!isStaff} />
+                </div>
+                <div className="space-y-2">
+                    <Label htmlFor="formaPago">Forma de Pago</Label>
+                    <Input id="formaPago" value={selectedDoc?.formaPago || ''} onChange={(e) => handleSelectedDocChange('formaPago', e.target.value)} readOnly={!isStaff} />
+                </div>
+           </div>
           <Separator />
           <div className="grid grid-cols-3 gap-4">
               <div className="space-y-2">
@@ -381,6 +388,7 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
               <Label htmlFor="descripcionGeneral">Descripción General</Label>
               <Input id="descripcionGeneral" value={selectedDoc?.descripcionGeneral || ''} onChange={(e) => handleSelectedDocChange('descripcionGeneral', e.target.value)} readOnly={!isStaff} />
           </div>
+          {/* TODO: Add display for line items */}
       </>
   );
 
