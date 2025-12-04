@@ -12,21 +12,14 @@ import {
 import { Icons } from '@/components/icons';
 import { useAuth, useUser } from '@/firebase';
 import { initiateEmailSignUp, initiateEmailSignIn } from '@/firebase/non-blocking-login';
-import { addDocumentNonBlocking } from '@/firebase/non-blocking-updates';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/hooks/use-toast';
-import { FirebaseError } from 'firebase/app';
-import { collection, doc, setDoc } from 'firebase/firestore';
+import { collection, doc, setDoc, getDocs, query, where, addDoc } from 'firebase/firestore';
 import { useFirestore } from '@/firebase/provider';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-
-// Hardcoded for now, in a real app this would be part of the signup flow
-const FAKE_DESPACHO_ID_A = 'despacho-a-123';
-const FAKE_DESPACHO_ID_B = 'despacho-b-456';
-
 
 export default function LoginPage() {
   const auth = useAuth();
@@ -39,7 +32,10 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [role, setRole] = useState<'owner' | 'contador' | 'asistente'>('contador');
+  const [despachoNombre, setDespachoNombre] = useState('');
+  const [despachoRfc, setDespachoRfc] = useState('');
   const [isSignUp, setIsSignUp] = useState(false);
+  const [isProcessing, setIsProcessing] = useState(false);
 
   useEffect(() => {
     if (!isUserLoading && user) {
@@ -49,84 +45,122 @@ export default function LoginPage() {
 
   useEffect(() => {
     if (userError) {
-      // For any auth error, we show a message to the user.
       toast({
           variant: 'destructive',
           title: 'Error de autenticación',
-          description: userError.code === 'auth/invalid-credential' ? 'Credenciales incorrectas.' : userError.message,
+          description: userError.code === 'auth/invalid-credential' ? 'Credenciales incorrectas.' : 'Ha ocurrido un error. Inténtalo de nuevo.',
       });
+      setIsProcessing(false);
     }
   }, [userError, toast]);
-
+  
   const handleAuthAction = () => {
+    setIsProcessing(true);
     if (!auth || !email || !password) {
       toast({
         variant: 'destructive',
         title: 'Campos requeridos',
         description: 'Por favor, introduce tu correo y contraseña.',
       });
+      setIsProcessing(false);
       return;
     }
 
     if (isSignUp) {
-      if (!name) {
+      if (!name || !despachoNombre || !despachoRfc) {
         toast({
           variant: 'destructive',
-          title: 'Campo requerido',
-          description: 'Por favor, introduce tu nombre.',
+          title: 'Campos requeridos',
+          description: 'Por favor, completa todos los campos para el registro.',
         });
+        setIsProcessing(false);
         return;
       }
-      // Non-blocking call to create user
       initiateEmailSignUp(auth, email, password);
     } else {
-      // Non-blocking call to sign in
       initiateEmailSignIn(auth, email, password);
     }
   };
   
-  // This effect runs when a new user signs up and is authenticated.
-  // It creates their corresponding document in Firestore.
   useEffect(() => {
-    const createFirestoreUser = async () => {
-        if (isSignUp && user && firestore) {
-            console.log(`Creating Firestore entry for new user: ${user.uid}`);
+    const createFirestoreUserAndDespacho = async () => {
+        if (isSignUp && user && firestore && !isProcessing) {
+            console.log(`Processing Firestore entry for new user: ${user.uid}`);
             
-            // We use setDoc with the user's UID to ensure the document ID matches the auth UID
-            const userDocRef = doc(firestore, `despachos/${FAKE_DESPACHO_ID_A}/usuarios`, user.uid);
-            
-            const newUserDoc = {
-                uid: user.uid,
-                despachoId: FAKE_DESPACHO_ID_A, // Assign new users to a default despacho for now
-                nombre: name,
-                email: user.email,
-                rol: role,
-            };
-            
-            // This is a non-blocking write. The user will be redirected while this happens.
-            // We use setDoc here instead of addDoc because we want to define the document ID ourselves (the UID).
-            await setDoc(userDocRef, newUserDoc);
-            
-            // The main redirect is handled by the other useEffect watching the user state.
+            try {
+                const despachosRef = collection(firestore, 'despachos');
+                const q = query(despachosRef, where("rfc", "==", despachoRfc));
+                const querySnapshot = await getDocs(q);
+
+                let despachoId: string;
+                let userRole = role;
+
+                if (querySnapshot.empty) {
+                    // Despacho doesn't exist, create it
+                    console.log(`Creating new despacho: ${despachoNombre}`);
+                    const newDespachoDoc = {
+                        nombre: despachoNombre,
+                        rfc: despachoRfc,
+                        createdAt: new Date().toISOString(),
+                        plan: 'demo',
+                    };
+                    const despachoDocRef = await addDoc(despachosRef, newDespachoDoc);
+                    despachoId = despachoDocRef.id;
+                    userRole = 'owner'; // First user of a new despacho is the owner
+                    
+                    // Create default configuration for the new despacho
+                    const configDocRef = doc(firestore, `despachos/${despachoId}/configuracionDespacho`, 'main');
+                    await setDoc(configDocRef, {
+                        despachoId: despachoId,
+                        cuentasContables: ["Ingresos por servicios", "Gastos de oficina", "Impuestos por pagar"],
+                        periodosActivos: [],
+                        parametrosExcel: ""
+                    });
+
+                } else {
+                    // Despacho exists, use its ID
+                    despachoId = querySnapshot.docs[0].id;
+                    console.log(`Associating user with existing despacho: ${despachoId}`);
+                }
+
+                const userDocRef = doc(firestore, `despachos/${despachoId}/usuarios`, user.uid);
+                
+                const newUserDoc = {
+                    uid: user.uid,
+                    despachoId: despachoId,
+                    nombre: name,
+                    email: user.email,
+                    rol: userRole, // Assign owner if new, or selected role if existing
+                };
+                
+                await setDoc(userDocRef, newUserDoc);
+                console.log("Firestore user document created successfully.");
+                // Redirect is handled by the main useEffect watching user state
+            } catch(e) {
+                console.error("Error creating user/despacho document: ", e);
+                toast({
+                    variant: 'destructive',
+                    title: 'Error de registro',
+                    description: 'No se pudo crear el registro en la base de datos.',
+                });
+            } finally {
+                setIsProcessing(false);
+            }
         }
     };
-    createFirestoreUser();
-    // We only want this to run when the user object appears AFTER a signup attempt.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user, isSignUp, firestore]);
-
-
-
-  const handleTestUserLogin = (testEmail: string) => {
-    setEmail(testEmail);
-    setPassword('password123');
-  }
+    if (isSignUp && user && !isUserLoading) {
+      createFirestoreUserAndDespacho();
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, isUserLoading, isSignUp]);
 
   const toggleAuthMode = () => {
     setIsSignUp(!isSignUp);
     setEmail('');
     setPassword('');
     setName('');
+    setDespachoNombre('');
+    setDespachoRfc('');
     setRole('contador');
   }
 
@@ -156,25 +190,28 @@ export default function LoginPage() {
               <>
                 <div className="space-y-2">
                   <Label htmlFor="name">Nombre Completo</Label>
-                  <Input
-                    id="name"
-                    type="text"
-                    placeholder="Tu nombre"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    required
-                  />
+                  <Input id="name" type="text" placeholder="Tu nombre" value={name} onChange={(e) => setName(e.target.value)} required disabled={isProcessing} />
+                </div>
+                <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-2">
+                        <Label htmlFor="despachoNombre">Nombre del Despacho</Label>
+                        <Input id="despachoNombre" type="text" placeholder="Mi Despacho Contable" value={despachoNombre} onChange={(e) => setDespachoNombre(e.target.value)} required disabled={isProcessing} />
+                    </div>
+                    <div className="space-y-2">
+                        <Label htmlFor="despachoRfc">RFC del Despacho</Label>
+                        <Input id="despachoRfc" type="text" placeholder="XAXX010101000" value={despachoRfc} onChange={(e) => setDespachoRfc(e.target.value)} required disabled={isProcessing} />
+                    </div>
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="role">Rol</Label>
-                  <Select onValueChange={(value) => setRole(value as any)} defaultValue={role}>
+                  <Label htmlFor="role">Tu Rol</Label>
+                  <Select onValueChange={(value) => setRole(value as any)} defaultValue={role} disabled={isProcessing}>
                     <SelectTrigger id="role">
                       <SelectValue placeholder="Selecciona un rol" />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="owner">Owner</SelectItem>
                       <SelectItem value="contador">Contador</SelectItem>
                       <SelectItem value="asistente">Asistente</SelectItem>
+                      <SelectItem value="owner">Owner (si creas un nuevo despacho, este será tu rol)</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
@@ -182,27 +219,14 @@ export default function LoginPage() {
             )}
             <div className="space-y-2">
               <Label htmlFor="email">Correo Electrónico</Label>
-              <Input
-                id="email"
-                type="email"
-                placeholder="tu@email.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
-              />
+              <Input id="email" type="email" placeholder="tu@email.com" value={email} onChange={(e) => setEmail(e.target.value)} required disabled={isProcessing}/>
             </div>
             <div className="space-y-2">
               <Label htmlFor="password">Contraseña</Label>
-              <Input
-                id="password"
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-              />
+              <Input id="password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required disabled={isProcessing}/>
             </div>
-            <Button className="w-full" onClick={handleAuthAction}>
-              {isSignUp ? 'Crear Cuenta' : 'Iniciar Sesión'}
+            <Button className="w-full" onClick={handleAuthAction} disabled={isProcessing}>
+              {isProcessing ? 'Procesando...' : (isSignUp ? 'Crear Cuenta' : 'Iniciar Sesión')}
             </Button>
 
             <div className="relative">
@@ -216,28 +240,15 @@ export default function LoginPage() {
                 </div>
             </div>
 
-            <Button variant="link" className="w-full" onClick={toggleAuthMode}>
+            <Button variant="link" className="w-full" onClick={toggleAuthMode} disabled={isProcessing}>
                 {isSignUp ? '¿Ya tienes una cuenta? Inicia Sesión' : '¿No tienes cuenta? Regístrate'}
             </Button>
-
-
           </CardContent>
-          {!isSignUp && (
-            <CardFooter className="flex-col gap-4 text-sm">
-                <CardDescription>O ingresa con un usuario de prueba:</CardDescription>
-                <div className="flex w-full gap-2">
-                    <Button variant="outline" className="w-full" onClick={() => handleTestUserLogin('owner@despacho-a.com')}>
-                        Owner (Despacho A)
-                    </Button>
-                    <Button variant="outline" className="w-full" onClick={() => handleTestUserLogin('contador@despacho-b.com')}>
-                        Contador (Despacho B)
-                    </Button>
-                </div>
-                <p className="mt-2 text-center text-xs text-muted-foreground">
-                    (La contraseña para ambos es: <strong>password123</strong>)
-                </p>
-            </CardFooter>
-          )}
+          <CardFooter className="flex-col gap-2 text-sm">
+              <p className="text-center text-xs text-muted-foreground">
+                  Al registrarte, si el RFC del despacho no existe, se creará uno nuevo y serás el administrador (owner).
+              </p>
+          </CardFooter>
         </Card>
       </div>
     </div>
