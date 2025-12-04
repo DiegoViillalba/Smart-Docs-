@@ -11,16 +11,17 @@ import {
   SidebarMenuButton,
 } from '@/components/ui/sidebar';
 import { Icons } from '@/components/icons';
-import { Separator } from '@/components/ui/separator';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
-import { cn } from '@/lib/utils';
 import {
   LayoutDashboard,
   Users,
   FileText,
   Settings,
+  LogOut,
 } from 'lucide-react';
-import { useUser } from '@/firebase';
+import { useAuth, useUser } from '@/firebase';
+import { Button } from '../ui/button';
+import { useRouter } from 'next/navigation';
 
 const menuItems = [
   { href: '/', label: 'Dashboard', icon: LayoutDashboard },
@@ -32,6 +33,15 @@ const menuItems = [
 export function SidebarNav() {
   const pathname = usePathname();
   const { user } = useUser();
+  const auth = useAuth();
+  const router = useRouter();
+
+  const handleLogout = async () => {
+    if (auth) {
+      await auth.signOut();
+      router.push('/login');
+    }
+  };
 
   if (!user) {
     return null;
@@ -70,21 +80,25 @@ export function SidebarNav() {
           )})}
         </SidebarMenu>
       </SidebarContent>
-      <SidebarFooter className="border-t border-sidebar-border">
-         <div className="flex items-center gap-3 p-2">
+      <SidebarFooter className="flex-col gap-2 border-t border-sidebar-border p-2">
+         <div className="flex items-center gap-3">
             <Avatar className="h-9 w-9">
               <AvatarImage data-ai-hint="person face" src={user?.photoURL || "https://picsum.photos/seed/user1/40/40"} alt={user?.displayName || 'Usuario'} />
-              <AvatarFallback>{user?.displayName?.charAt(0) || 'U'}</AvatarFallback>
+              <AvatarFallback>{user?.email?.charAt(0).toUpperCase() || 'U'}</AvatarFallback>
             </Avatar>
             <div className="flex flex-col text-sm">
                 <span className="font-semibold text-sidebar-foreground">
-                {user?.displayName || 'Usuario Anónimo'}
+                {user?.displayName || 'Usuario'}
                 </span>
                 <span className="text-xs text-muted-foreground">
-                {user?.email || 'invitado@smartdocs.mx'}
+                {user?.email}
                 </span>
             </div>
         </div>
+        <Button variant="ghost" className="w-full justify-start text-sidebar-foreground hover:bg-sidebar-accent" onClick={handleLogout}>
+            <LogOut className="mr-2 h-4 w-4" />
+            Cerrar Sesión
+        </Button>
       </SidebarFooter>
     </>
   );
