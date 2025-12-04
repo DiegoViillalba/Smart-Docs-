@@ -31,7 +31,7 @@ export default function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
-  const [role, setRole] = useState<'owner' | 'contador' | 'asistente'>('contador');
+  const [role, setRole] = useState<'owner' | 'contador' | 'asistente' | 'cliente'>('contador');
   const [despachoNombre, setDespachoNombre] = useState('');
   const [despachoRfc, setDespachoRfc] = useState('');
   const [isSignUp, setIsSignUp] = useState(false);
@@ -45,14 +45,23 @@ export default function LoginPage() {
 
   useEffect(() => {
     if (userError) {
-      toast({
-          variant: 'destructive',
-          title: 'Error de autenticación',
-          description: userError.code === 'auth/invalid-credential' ? 'Credenciales incorrectas.' : 'Ha ocurrido un error. Inténtalo de nuevo.',
-      });
+      // Don't show toast for invalid-credential during sign-up flow, as we handle it
+      if(isSignUp && userError.code === 'auth/email-already-in-use') {
+         toast({
+            variant: 'destructive',
+            title: 'Email en uso',
+            description: 'El correo electrónico ya está registrado. Intenta iniciar sesión.',
+        });
+      } else if (userError.code !== 'auth/invalid-credential') {
+        toast({
+            variant: 'destructive',
+            title: 'Error de autenticación',
+            description: userError.message || 'Ha ocurrido un error. Inténtalo de nuevo.',
+        });
+      }
       setIsProcessing(false);
     }
-  }, [userError, toast]);
+  }, [userError, toast, isSignUp]);
   
   const handleAuthAction = async () => {
     setIsProcessing(true);
@@ -67,11 +76,20 @@ export default function LoginPage() {
     }
 
     if (isSignUp) {
-      if (!name || !despachoNombre || !despachoRfc) {
+      if (!name || !despachoRfc) {
         toast({
           variant: 'destructive',
           title: 'Campos requeridos',
-          description: 'Por favor, completa todos los campos para el registro.',
+          description: 'Por favor, completa tu nombre y el RFC del despacho.',
+        });
+        setIsProcessing(false);
+        return;
+      }
+       if (role !== 'cliente' && !despachoNombre) {
+        toast({
+          variant: 'destructive',
+          title: 'Campo requerido',
+          description: 'El nombre del despacho es necesario para roles de contador o dueño.',
         });
         setIsProcessing(false);
         return;
@@ -91,6 +109,9 @@ export default function LoginPage() {
         let userRole = role;
 
         if (querySnapshot.empty) {
+            if (role === 'cliente') {
+                throw new Error("No se encontró un despacho con el RFC proporcionado. Verifica el RFC o contacta al despacho.");
+            }
             // Despacho doesn't exist, create it
             console.log(`Creating new despacho: ${despachoNombre}`);
             const newDespachoDoc = {
@@ -103,13 +124,10 @@ export default function LoginPage() {
             despachoId = despachoDocRef.id;
             userRole = 'owner'; // First user of a new despacho is the owner
             
-            // Create default configuration for the new despacho
             const configDocRef = doc(firestore, `despachos/${despachoId}/configuracionDespacho`, 'main');
             await setDoc(configDocRef, {
                 despachoId: despachoId,
                 cuentasContables: ["Ingresos por servicios", "Gastos de oficina", "Impuestos por pagar"],
-                periodosActivos: [],
-                parametrosExcel: ""
             });
 
         } else {
@@ -120,17 +138,26 @@ export default function LoginPage() {
 
         const userDocRef = doc(firestore, `despachos/${despachoId}/usuarios`, newUser.uid);
         
-        const newUserDoc = {
+        await setDoc(userDocRef, {
             uid: newUser.uid,
             despachoId: despachoId,
             nombre: name,
             email: newUser.email,
             rol: userRole,
-        };
+        });
+
+        if (userRole === 'cliente') {
+            const clienteDocRef = doc(firestore, `despachos/${despachoId}/clientes`, newUser.uid);
+            await setDoc(clienteDocRef, {
+                id: newUser.uid, // Use auth uid as client id
+                despachoId: despachoId,
+                razonSocial: name,
+                rfc: despachoRfc, // RFC provided during signup is the client's RFC
+                email: newUser.email,
+            });
+        }
         
-        await setDoc(userDocRef, newUserDoc);
-        console.log("Firestore user document created successfully.");
-        // Redirect is handled by the main useEffect watching user state
+        console.log("Firestore user and client (if applicable) documents created successfully.");
         toast({
           title: '¡Cuenta Creada!',
           description: 'Tu cuenta se ha creado exitosamente. Serás redirigido.',
@@ -144,19 +171,13 @@ export default function LoginPage() {
         });
         setIsProcessing(false);
       }
-      // No need to set isProcessing to false here, redirection will unmount the component
     } else {
       // --- Sign In Logic ---
       try {
         await signInWithEmailAndPassword(auth, email, password);
-        // Redirection is handled by useEffect
       } catch(e: any) {
         console.error("Sign in error:", e);
-        toast({
-          variant: 'destructive',
-          title: 'Error de inicio de sesión',
-          description: 'Credenciales incorrectas o ha ocurrido un error.',
-        });
+        // The useEffect for userError will handle the toast
         setIsProcessing(false);
       }
     }
@@ -197,18 +218,20 @@ export default function LoginPage() {
             {isSignUp && (
               <>
                 <div className="space-y-2">
-                  <Label htmlFor="name">Nombre Completo</Label>
-                  <Input id="name" type="text" placeholder="Tu nombre" value={name} onChange={(e) => setName(e.target.value)} required disabled={isProcessing} />
+                  <Label htmlFor="name">{role === 'cliente' ? 'Razón Social' : 'Nombre Completo'}</Label>
+                  <Input id="name" type="text" placeholder={role === 'cliente' ? 'Tu Razón Social' : 'Tu nombre'} value={name} onChange={(e) => setName(e.target.value)} required disabled={isProcessing} />
                 </div>
                 <div className="grid grid-cols-2 gap-4">
-                    <div className="space-y-2">
-                        <Label htmlFor="despachoNombre">Nombre del Despacho</Label>
-                        <Input id="despachoNombre" type="text" placeholder="Mi Despacho Contable" value={despachoNombre} onChange={(e) => setDespachoNombre(e.target.value)} required disabled={isProcessing} />
+                    <div className="space-y-2 col-span-2">
+                        <Label htmlFor="despachoRfc">{role === 'cliente' ? 'Tu RFC' : 'RFC del Despacho'}</Label>
+                        <Input id="despachoRfc" type="text" placeholder="RFC" value={despachoRfc} onChange={(e) => setDespachoRfc(e.target.value)} required disabled={isProcessing} />
                     </div>
-                    <div className="space-y-2">
-                        <Label htmlFor="despachoRfc">RFC del Despacho</Label>
-                        <Input id="despachoRfc" type="text" placeholder="XAXX010101000" value={despachoRfc} onChange={(e) => setDespachoRfc(e.target.value)} required disabled={isProcessing} />
-                    </div>
+                     {role !== 'cliente' && (
+                        <div className="space-y-2 col-span-2">
+                            <Label htmlFor="despachoNombre">Nombre del Despacho</Label>
+                            <Input id="despachoNombre" type="text" placeholder="Mi Despacho Contable" value={despachoNombre} onChange={(e) => setDespachoNombre(e.target.value)} required disabled={isProcessing} />
+                        </div>
+                     )}
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="role">Tu Rol</Label>
@@ -219,6 +242,7 @@ export default function LoginPage() {
                     <SelectContent>
                       <SelectItem value="contador">Contador</SelectItem>
                       <SelectItem value="asistente">Asistente</SelectItem>
+                      <SelectItem value="cliente">Cliente</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
@@ -253,7 +277,7 @@ export default function LoginPage() {
           </CardContent>
           <CardFooter className="flex-col gap-2 text-sm">
               <p className="text-center text-xs text-muted-foreground">
-                  Al registrarte, si el RFC del despacho no existe, se creará uno nuevo y serás el administrador (owner).
+                  Al registrarte, si el RFC del despacho no existe, se creará uno nuevo y serás el administrador (owner). Los clientes deben usar un RFC de despacho ya existente.
               </p>
           </CardFooter>
         </Card>
@@ -261,3 +285,5 @@ export default function LoginPage() {
     </div>
   );
 }
+
+    

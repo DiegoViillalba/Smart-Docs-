@@ -10,20 +10,15 @@
  * Key Security Decisions:
  * - Tenant Isolation: The primary security function, `isUserOfDespacho()`, verifies a user's membership in a Despacho
  *   before granting access. This prevents any cross-tenant data access.
- * - Restricted User Management: While users can update their own profiles, creating and deleting users is restricted to
- *   prevent unauthorized additions to a firm. User creation is only allowed for the user themselves, modeling an initial sign-up flow.
- * - Public Listing for Association: The top-level `/despachos` collection is listable by any authenticated user. This is a deliberate
- *   decision to allow new users to find and associate with an existing Despacho during sign-up by searching for its RFC.
- *   The rule only allows reading `nombre` and `rfc` fields, preventing exposure of sensitive Despacho details.
+ * - Role-Based Access: The `getRole()` function retrieves the user's role (owner, contador, cliente), allowing for granular permissions.
+ * - Client Data Segregation: Clients can only access documents where `clienteId` matches their own UID. This prevents clients
+ *   from seeing documents of other clients within the same Despacho.
  *
  * Denormalization for Authorization: The schema is well-designed for security. The `despachoId` is denormalized (copied)
  * onto all relevant documents (`Cliente`, `Documento`, etc.). This allows security rules to make authorization decisions by
  * checking a field on the document being accessed, rather than performing expensive and slow `get()` calls to parent documents.
  * For example, a rule on a `/documentos/{docId}` path can instantly verify tenancy using `resource.data.despachoId` without
  * needing to look up related user or client data.
- *
- * Structural Segregation: The entire data model is segregated by `despachoId` at the root, which is the most effective way
- * to ensure tenant isolation and write secure, performant rules for list operations.
  */
 rules_version = '2';
 service cloud.firestore {
@@ -33,111 +28,76 @@ service cloud.firestore {
     // Helper Functions
     // ----------------------------------------------------------------------
 
-    /**
-     * Returns true if the user is authenticated.
-     */
     function isSignedIn() {
       return request.auth != null;
     }
 
-    /**
-     * Returns true if the requesting user's UID matches the provided userId.
-     */
     function isOwner(userId) {
       return isSignedIn() && request.auth.uid == userId;
     }
 
-    /**
-     * Checks if the currently authenticated user is a registered member of the specified Despacho.
-     * It verifies membership by checking for the existence of the user's document
-     * within that Despacho's `usuarios` subcollection.
-     */
     function isUserOfDespacho(despachoId) {
       return isSignedIn() && exists(/databases/$(database)/documents/despachos/$(despachoId)/usuarios/$(request.auth.uid));
     }
+    
+    function getRole(despachoId) {
+        return get(/databases/$(database)/documents/despachos/$(despachoId)/usuarios/$(request.auth.uid)).data.rol;
+    }
+
+    function isDespachoStaff(despachoId) {
+        let role = getRole(despachoId);
+        return role == 'owner' || role == 'contador' || role == 'asistente';
+    }
+
+    function isClient(despachoId) {
+        return getRole(despachoId) == 'cliente';
+    }
+
 
     // ----------------------------------------------------------------------
     // Collection Rules
     // ----------------------------------------------------------------------
 
-    /**
-     * @description Governs access to Despacho (accounting firm) documents.
-     * @path /despachos/{despachoId}
-     * @allow (get) A user who belongs to `despacho-123` reading the document at `/despachos/despacho-123`.
-     * @allow (list) Any signed-in user trying to list all Despachos to find one to join.
-     * @deny (update) Any client-side user trying to modify their Despacho's details.
-     * @principle Enforces tenant privacy while allowing discovery for user registration.
-     */
     match /despachos/{despachoId} {
       allow get: if isUserOfDespacho(despachoId);
       allow list: if isSignedIn();
-      // Allow creation only if user is signed in and provides an RFC
       allow create: if isSignedIn() && request.resource.data.rfc != null;
-      allow update: if isUserOfDespacho(despachoId); // Allow updates by members of the despacho
-      allow delete: if false; // Should be handled server-side
+      allow update: if isUserOfDespacho(despachoId) && isDespachoStaff(despachoId); 
+      allow delete: if false; 
     }
 
-    /**
-     * @description Governs access to user profiles within a Despacho.
-     * @path /despachos/{despachoId}/usuarios/{usuarioId}
-     * @allow (get) A user reading their own profile or a colleague reading their profile within the same Despacho.
-     * @allow (create) A new user creating their own user profile document during sign-up.
-     * @deny (update) A user trying to update a colleague's profile information.
-     * @deny (delete) Any user trying to delete a user profile.
-     * @principle Restricts access to a user's own data tree, while allowing colleagues within the same firm to view profiles.
-     */
     match /despachos/{despachoId}/usuarios/{usuarioId} {
       allow get: if isUserOfDespacho(despachoId);
       allow list: if isUserOfDespacho(despachoId);
-      // Allow user to create their own document, ensuring data consistency
       allow create: if isOwner(usuarioId) && request.resource.data.despachoId == despachoId && request.resource.data.uid == usuarioId;
-      // Allow user to update their own document, ensuring key fields are immutable
       allow update: if isOwner(usuarioId) && resource != null && request.resource.data.uid == resource.data.uid && request.resource.data.despachoId == resource.data.despachoId;
-      allow delete: if false; // Deletions should be restricted
+      allow delete: if false;
     }
 
-    /**
-     * @description Manages access to the clients of a Despacho.
-     * @path /despachos/{despachoId}/clientes/{clienteId}
-     * @allow (create) A user from `despacho-123` creating a new client record.
-     * @deny (get) A user from `despacho-456` attempting to read a client from `despacho-123`.
-     * @principle Enforces multi-tenancy by restricting all client data operations to users of the parent Despacho.
-     */
     match /despachos/{despachoId}/clientes/{clienteId} {
-      allow read, write: if isUserOfDespacho(despachoId);
+      // Staff can read and write all client data.
+      allow read, write: if isUserOfDespacho(despachoId) && isDespachoStaff(despachoId);
+      // A client can read their own data.
+      allow get: if isUserOfDespacho(despachoId) && isClient(despachoId) && isOwner(clienteId);
     }
 
-    /**
-     * @description Secures accounting documents, ensuring they are only accessible within the correct Despacho.
-     * @path /despachos/{despachoId}/documentos/{documentoId}
-     * @allow (list) A user from `despacho-123` listing all documents associated with their firm.
-     * @deny (create) A user from `despacho-123` trying to create a document with a `despachoId` field pointing to `despacho-456`.
-     * @principle Validates relational integrity by ensuring created/updated documents correctly reference their parent Despacho.
-     */
     match /despachos/{despachoId}/documentos/{documentoId} {
-      allow read, write: if isUserOfDespacho(despachoId);
+      // Staff can manage all documents.
+      allow read, write: if isUserOfDespacho(despachoId) && isDespachoStaff(despachoId);
+      
+      // Clients can read/write their own documents, but cannot change the despachoId or clienteId.
+      allow create: if isUserOfDespacho(despachoId) && isClient(despachoId) && request.resource.data.clienteId == request.auth.uid && request.resource.data.despachoId == despachoId;
+      allow read, update, delete: if isUserOfDespacho(despachoId) && isClient(despachoId) && resource.data.clienteId == request.auth.uid;
     }
 
-    /**
-     * @description Secures document line items, inheriting access control from the parent Despacho.
-     * @path /despachos/{despachoId}/documentos/{documentoId}/lineasDocumento/{lineaDocumentoId}
-     * @allow (get) A user from `despacho-123` reading a line item from a document belonging to their firm.
-     * @deny (update) A user from `despacho-456` attempting to modify a line item within `despacho-123`.
-     * @principle Enforces multi-tenancy at a nested level, ensuring granular data is protected by the top-level tenant boundary.
-     */
     match /despachos/{despachoId}/documentos/{documentoId}/lineasDocumento/{lineaDocumentoId} {
-      allow read, write: if isUserOfDespacho(despachoId);
+      allow read, write: if isUserOfDespacho(despachoId) && isDespachoStaff(despachoId);
     }
 
-    /**
-     * @description Secures the configuration settings for each Despacho.
-     * @path /despachos/{despachoId}/configuracionDespacho/{configuracionId}
-     * @allow (get) A user from `despacho-123` reading their firm's configuration settings.
-     * @deny (create) Any user trying to create a second configuration document for a Despacho.
-     * @principle Restricts access to sensitive configuration data to members of the associated Despacho.
-     */
     match /despachos/{despachoId}/configuracionDespacho/{configuracionId} {
-        allow read, write: if isUserOfDespacho(despachoId);
+        allow read, write: if isUserOfDespacho(despachoId) && isDespachoStaff(despachoId);
     }
   }
 }
+
+    

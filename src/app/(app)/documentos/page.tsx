@@ -56,9 +56,6 @@ import { addDocumentNonBlocking, deleteDocumentNonBlocking, updateDocumentNonBlo
 import { useToast } from '@/hooks/use-toast';
 import { UserProfileFetcher } from '@/components/dashboard/user-profile-fetcher';
 
-// Mocks - assuming we have a logged in user and despacho
-const FAKE_CLIENTE_ID = 'CLI001'; // Should be dynamic in a real app
-
 const statusMap: {
   [key: string]: {
     text: string;
@@ -86,7 +83,6 @@ const formatCurrency = (value: number | null | undefined) =>
 const formatDate = (dateString: string | undefined) => {
   if (!dateString) return 'N/A';
   try {
-    // Handle ISO string and show YYYY-MM-DD for input
     const date = new Date(dateString);
     if (isNaN(date.getTime())) return dateString;
     return date.toISOString().split('T')[0];
@@ -100,6 +96,12 @@ type Documento = {
   [key: string]: any;
 };
 
+type Cliente = {
+    id: string;
+    razonSocial: string;
+    [key: string]: any;
+}
+
 
 function DocumentosContent({ despachoId }: { despachoId: string }) {
   const { firestore } = useFirebase();
@@ -112,6 +114,7 @@ function DocumentosContent({ despachoId }: { despachoId: string }) {
   const [selectedDoc, setSelectedDoc] = useState<Documento | null>(null);
   const [isDetailSheetOpen, setIsDetailSheetOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [selectedClienteId, setSelectedClienteId] = useState<string>('');
 
 
   const documentsQuery = useMemoFirebase(() => {
@@ -121,7 +124,13 @@ function DocumentosContent({ despachoId }: { despachoId: string }) {
     );
   }, [firestore, despachoId]);
 
+  const clientsQuery = useMemoFirebase(() => {
+    if (!firestore || !despachoId) return null;
+    return query(collection(firestore, `despachos/${despachoId}/clientes`));
+  }, [firestore, despachoId]);
+
   const { data: documents, isLoading } = useCollection(documentsQuery);
+  const { data: clients, isLoading: isLoadingClients } = useCollection<Cliente>(clientsQuery);
   
   useEffect(() => {
     if (selectedDoc && documents) {
@@ -159,7 +168,7 @@ function DocumentosContent({ despachoId }: { despachoId: string }) {
     setIsSaving(true);
     const docRef = doc(firestore, `despachos/${despachoId}/documentos`, selectedDoc.id);
     const dataToUpdate = { ...selectedDoc };
-    delete dataToUpdate.id; // Don't save the ID inside the document
+    delete dataToUpdate.id;
     dataToUpdate.updatedAt = new Date().toISOString();
 
     updateDocumentNonBlocking(docRef, dataToUpdate);
@@ -169,7 +178,6 @@ function DocumentosContent({ despachoId }: { despachoId: string }) {
         description: "Los cambios en el documento se están guardando.",
     });
     
-    // Optimistically update UI
     setTimeout(() => {
         setIsSaving(false);
         setIsDetailSheetOpen(false);
@@ -199,11 +207,19 @@ function DocumentosContent({ despachoId }: { despachoId: string }) {
     if (!selectedFile || !firestore || !user) {
         toast({
             variant: "destructive",
-            title: "Usuario no autenticado",
-            description: "Por favor, inicia sesión para cargar documentos.",
+            title: "Error de carga",
+            description: "Asegúrate de haber seleccionado un archivo y un cliente.",
         });
         return;
     };
+    if (!selectedClienteId) {
+        toast({
+            variant: "destructive",
+            title: "Cliente no seleccionado",
+            description: "Por favor, selecciona un cliente para asociar el documento.",
+        });
+        return;
+    }
 
     setIsProcessing(true);
 
@@ -219,8 +235,8 @@ function DocumentosContent({ despachoId }: { despachoId: string }) {
           const newDoc = {
             ...extractedData,
             despachoId: despachoId,
-            clienteId: FAKE_CLIENTE_ID, 
-            tipo: extractedData.folio ? 'factura' : 'otro', // Simple classification
+            clienteId: selectedClienteId, 
+            tipo: extractedData.folio ? 'factura' : 'otro',
             origen: 'subido_por_usuario',
             storagePath: `uploads/${user.uid}/${selectedFile.name}`, // Placeholder
             estatusOCR: 'listo',
@@ -247,6 +263,7 @@ function DocumentosContent({ despachoId }: { despachoId: string }) {
           setIsProcessing(false);
           setIsUploadDialogOpen(false);
           setSelectedFile(null);
+          setSelectedClienteId('');
         }
       };
       reader.onerror = (error) => {
@@ -269,6 +286,11 @@ function DocumentosContent({ despachoId }: { despachoId: string }) {
     }
   };
   
+  const getClientNameById = (clientId: string) => {
+    const client = clients?.find(c => c.id === clientId);
+    return client?.razonSocial || clientId;
+  };
+  
   const tableIsLoading = isLoading || isUserLoading;
 
   return (
@@ -281,7 +303,7 @@ function DocumentosContent({ despachoId }: { despachoId: string }) {
           </Button>
           <Button onClick={() => setIsUploadDialogOpen(true)} disabled={isUserLoading}>
             <PlusCircle className="mr-2 h-4 w-4" />
-            Cargar Documentos
+            Cargar Documento
           </Button>
         </div>
       </PageHeader>
@@ -300,8 +322,9 @@ function DocumentosContent({ despachoId }: { despachoId: string }) {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">Todos los clientes</SelectItem>
-                <SelectItem value="CLI001">Innovatech SA de CV</SelectItem>
-                <SelectItem value="CLI002">Soluciones Futura</SelectItem>
+                {clients?.map(client => (
+                    <SelectItem key={client.id} value={client.id}>{client.razonSocial}</SelectItem>
+                ))}
               </SelectContent>
             </Select>
             <Select>
@@ -360,8 +383,7 @@ function DocumentosContent({ despachoId }: { despachoId: string }) {
                     onClick={() => handleRowClick(doc)}
                   >
                     <TableCell>{formatDate(doc.fechaEmision)}</TableCell>
-                    {/* This should map clienteId to client name */}
-                    <TableCell className="font-medium">Cliente {doc.clienteId}</TableCell>
+                    <TableCell className="font-medium">{getClientNameById(doc.clienteId)}</TableCell>
                     <TableCell>{typeMap[doc.tipo] || doc.tipo}</TableCell>
                     <TableCell className="font-mono text-xs">{doc.folio}</TableCell>
                     <TableCell className="text-center">
@@ -390,17 +412,34 @@ function DocumentosContent({ despachoId }: { despachoId: string }) {
       <Dialog open={isUploadDialogOpen} onOpenChange={setIsUploadDialogOpen}>
         <DialogContent>
             <DialogHeader>
-                <DialogTitle>Cargar Nueva Factura</DialogTitle>
+                <DialogTitle>Cargar Nuevo Documento</DialogTitle>
                 <DialogDescription>
-                    Selecciona un archivo PDF o de imagen para que Gemini extraiga la información.
+                    Selecciona un cliente y un archivo para que Gemini extraiga la información.
                 </DialogDescription>
             </DialogHeader>
             <div className="grid gap-4 py-4">
-                <Input id="invoice-file" type="file" onChange={handleFileChange} accept="image/*,.pdf" />
+                <div className="space-y-2">
+                    <Label htmlFor="cliente-selector">Cliente</Label>
+                     <Select onValueChange={setSelectedClienteId}>
+                        <SelectTrigger id='cliente-selector'>
+                            <SelectValue placeholder="Selecciona un cliente" />
+                        </SelectTrigger>
+                        <SelectContent>
+                            {isLoadingClients ? <SelectItem value="loading" disabled>Cargando...</SelectItem> :
+                             clients?.map(client => (
+                                <SelectItem key={client.id} value={client.id}>{client.razonSocial}</SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
+                </div>
+                 <div className="space-y-2">
+                    <Label htmlFor="invoice-file">Archivo</Label>
+                    <Input id="invoice-file" type="file" onChange={handleFileChange} accept="image/*,.pdf" />
+                </div>
             </div>
             <DialogFooter>
                 <Button variant="outline" onClick={() => setIsUploadDialogOpen(false)} disabled={isProcessing}>Cancelar</Button>
-                <Button onClick={handleUpload} disabled={!selectedFile || isProcessing || isUserLoading}>
+                <Button onClick={handleUpload} disabled={!selectedFile || !selectedClienteId || isProcessing || isUserLoading}>
                     {isProcessing && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                     {isProcessing ? "Procesando..." : "Cargar y Analizar"}
                 </Button>
@@ -509,8 +548,16 @@ function DocumentosContent({ despachoId }: { despachoId: string }) {
                              <Separator />
                              <div className="grid grid-cols-2 gap-4">
                                 <div className="space-y-2">
-                                    <Label>Cliente ID</Label>
-                                    <Input value={selectedDoc.clienteId || ''} readOnly className="bg-muted" />
+                                    <Label>Cliente</Label>
+                                    <Select value={selectedDoc.clienteId} onValueChange={(v) => handleSelectedDocChange('clienteId', v)}>
+                                        <SelectTrigger><SelectValue /></SelectTrigger>
+                                        <SelectContent>
+                                            {isLoadingClients ? <SelectItem value="loading" disabled>Cargando...</SelectItem> :
+                                             clients?.map(client => (
+                                                <SelectItem key={client.id} value={client.id}>{client.razonSocial}</SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
                                 </div>
                                  <div className="space-y-2">
                                     <Label>Origen</Label>
@@ -557,3 +604,5 @@ export default function DocumentosPage() {
         </UserProfileFetcher>
     );
 }
+
+    

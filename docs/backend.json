@@ -53,7 +53,7 @@
         },
         "rol": {
           "type": "string",
-          "description": "Role of the user within the Despacho (e.g., 'owner', 'contador', 'asistente')."
+          "description": "Role of the user within the Despacho (e.g., 'owner', 'contador', 'asistente', 'cliente')."
         }
       },
       "required": ["uid", "despachoId", "nombre", "email", "rol"]
@@ -65,19 +65,19 @@
       "properties": {
         "id": {
           "type": "string",
-          "description": "Unique identifier for the Cliente entity."
+          "description": "Unique identifier for the Cliente entity. Often matches the client's user UID if they can log in."
         },
         "despachoId": {
           "type": "string",
           "description": "Reference to Despacho. (Relationship: Despacho 1:N Cliente)"
         },
-        "nombre": {
+        "razonSocial": {
           "type": "string",
-          "description": "Name of the client."
+          "description": "Legal name of the client (Razón Social)."
         },
         "rfc": {
           "type": "string",
-          "description": "Tax identifier (RFC) of the client."
+          "description": "Tax identifier (RFC) of the client. This is their primary identifier."
         },
         "email": {
           "type": "string",
@@ -93,7 +93,7 @@
           "description": "Notes about the client."
         }
       },
-      "required": ["id", "despachoId", "nombre", "rfc"]
+      "required": ["id", "despachoId", "razonSocial", "rfc"]
     },
     "Documento": {
       "title": "Documento",
@@ -135,7 +135,7 @@
         },
         "folio": {
           "type": "string",
-          "description": "Document number/folio."
+          "description": "Unique fiscal identifier of the document (Folio Fiscal / UUID)."
         },
         "emisorRFC": {
           "type": "string",
@@ -313,3 +313,5 @@
     ]
   }
 }
+
+    
