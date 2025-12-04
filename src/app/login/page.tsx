@@ -11,12 +11,13 @@ import {
 } from '@/components/ui/card';
 import { Icons } from '@/components/icons';
 import { useAuth, useUser } from '@/firebase';
-import { initiateEmailSignIn } from '@/firebase/non-blocking-login';
+import { initiateEmailSignIn, initiateEmailSignUp } from '@/firebase/non-blocking-login';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/hooks/use-toast';
+import { FirebaseError } from 'firebase/app';
 
 export default function LoginPage() {
   const auth = useAuth();
@@ -29,19 +30,24 @@ export default function LoginPage() {
 
   useEffect(() => {
     if (!isUserLoading && user) {
-      router.push('/');
+      router.push('/dashboard');
     }
   }, [user, isUserLoading, router]);
 
   useEffect(() => {
     if (userError) {
-      toast({
-        variant: 'destructive',
-        title: 'Error de autenticación',
-        description: 'Credenciales incorrectas. Por favor, inténtalo de nuevo.',
-      });
+      if (userError instanceof FirebaseError && userError.code === 'auth/invalid-credential' && auth && email && password) {
+          // If the user does not exist, create it.
+          initiateEmailSignUp(auth, email, password);
+      } else {
+        toast({
+            variant: 'destructive',
+            title: 'Error de autenticación',
+            description: 'Credenciales incorrectas. Por favor, inténtalo de nuevo.',
+        });
+      }
     }
-  }, [userError, toast]);
+  }, [userError, toast, auth, email, password]);
 
   const handleLogin = () => {
     if (auth && email && password) {
