@@ -181,9 +181,15 @@ export function UserProfileFetcher({ children }: { children: (userProfile: UserP
         return <AssociateDespacho user={user} onAssociation={handleAssociation} />;
     }
     
-    if (!userProfile && !user) {
+    if (!userProfile && !user && !isUserLoading) {
          return <div className="flex h-screen w-full items-center justify-center">Inicia sesión para continuar.</div>;
     }
 
-    return <>{children(userProfile!)}</>;
+    // Render children only when we have a profile and the user is no longer loading.
+    if(userProfile && !isUserLoading){
+        return <>{children(userProfile)}</>;
+    }
+    
+    // Fallback while waiting for auth state to resolve post-profile fetch
+    return <div className="flex h-full w-full items-center justify-center p-4">Verificando sesión...</div>;
 }
