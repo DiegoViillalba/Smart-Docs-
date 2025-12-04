@@ -1,6 +1,8 @@
-import PageHeader from "@/components/page-header";
-import { Button } from "@/components/ui/button";
-import { Download, PlusCircle } from "lucide-react";
+'use client';
+
+import PageHeader from '@/components/page-header';
+import { Button } from '@/components/ui/button';
+import { Download, PlusCircle, Loader2 } from 'lucide-react';
 import {
   Table,
   TableBody,
@@ -8,56 +10,193 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from "@/components/ui/table";
-import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+} from '@/components/ui/table';
+import { Badge } from '@/components/ui/badge';
+import {
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  CardDescription,
+} from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from '@/components/ui/dialog';
+import { useState, useMemo, ChangeEvent } from 'react';
+import { useFirebase } from '@/firebase';
+import { useCollection } from '@/firebase/firestore/use-collection';
+import { collection, query, where } from 'firebase/firestore';
+import { extractInvoiceData } from '@/ai/flows/extract-invoice-data';
+import { addDocumentNonBlocking } from '@/firebase/non-blocking-updates';
+import { useToast } from '@/hooks/use-toast';
 
-const documents = [
-    { id: 'DOC001', client: 'Innovatech SA de CV', type: 'factura', folio: "F-1234", date: "2024-05-15", total: 4500.0, status: 'listo' },
-    { id: 'DOC002', client: 'Soluciones Futura', type: 'recibo', folio: "R-567", date: "2024-05-14", total: 1250.5, status: 'procesando' },
-    { id: 'DOC003', client: 'Grupo Constructor Alfa', type: 'factura', folio: "F-1235", date: "2024-05-12", total: 8900.0, status: 'listo' },
-    { id: 'DOC004', client: 'Innovatech SA de CV', type: 'estado_cuenta', folio: "EC-0424", date: "2024-05-10", total: 150200.0, status: 'pendiente' },
-    { id: 'DOC005', client: 'Café El Buen Sabor', type: 'factura', folio: "A-88", date: "2024-05-09", total: 550.0, status: 'error' },
-    { id: 'DOC006', client: 'Soluciones Futura', type: 'factura', folio: "B-990", date: "2024-05-05", total: 720.0, status: 'listo' },
-];
+// Mocks - assuming we have a logged in user and despacho
+const FAKE_DESPACHO_ID = 'despacho-123';
+const FAKE_CLIENTE_ID = 'CLI001'; // Should be dynamic in a real app
 
-const statusMap: { [key: string]: { text: string, variant: 'default' | 'secondary' | 'destructive' | 'outline' } } = {
-    listo: { text: 'Listo', variant: 'default' },
-    procesando: { text: 'Procesando', variant: 'secondary' },
-    pendiente: { text: 'Pendiente', variant: 'outline' },
-    error: { text: 'Error', variant: 'destructive' },
+const statusMap: {
+  [key: string]: {
+    text: string;
+    variant: 'default' | 'secondary' | 'destructive' | 'outline';
+  };
+} = {
+  listo: { text: 'Listo', variant: 'default' },
+  procesando: { text: 'Procesando', variant: 'secondary' },
+  pendiente: { text: 'Pendiente', variant: 'outline' },
+  error: { text: 'Error', variant: 'destructive' },
 };
 
 const typeMap: { [key: string]: string } = {
-    factura: "Factura",
-    recibo: "Recibo",
-    estado_cuenta: "Estado de Cuenta"
+  factura: 'Factura',
+  recibo: 'Recibo',
+  estado_cuenta: 'Estado de Cuenta',
 };
 
-const formatCurrency = (value: number) => new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(value);
+const formatCurrency = (value: number) =>
+  new Intl.NumberFormat('es-MX', {
+    style: 'currency',
+    currency: 'MXN',
+  }).format(value);
+
+const formatDate = (dateString: string) => {
+  if (!dateString) return 'N/A';
+  try {
+    return new Date(dateString).toLocaleDateString('es-MX', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+    });
+  } catch (e) {
+    return dateString;
+  }
+};
+
 
 export default function DocumentosPage() {
+  const { firestore } = useFirebase();
+  const { toast } = useToast();
+
+  const [isUploadDialogOpen, setIsUploadDialogOpen] = useState(false);
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+
+  const documentsQuery = useMemo(() => {
+    if (!firestore) return null;
+    return query(
+      collection(firestore, `despachos/${FAKE_DESPACHO_ID}/documentos`),
+    );
+  }, [firestore]);
+
+  const { data: documents, isLoading } = useCollection(documentsQuery);
+
+  const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
+    if (event.target.files && event.target.files[0]) {
+      setSelectedFile(event.target.files[0]);
+    }
+  };
+
+  const handleUpload = async () => {
+    if (!selectedFile || !firestore) return;
+
+    setIsProcessing(true);
+
+    try {
+      const reader = new FileReader();
+      reader.readAsDataURL(selectedFile);
+      reader.onload = async () => {
+        const dataUri = reader.result as string;
+        
+        try {
+          const extractedData = await extractInvoiceData({ documentDataUri: dataUri });
+          
+          const newDoc = {
+            ...extractedData,
+            id: '', // Firestore will generate it
+            despachoId: FAKE_DESPACHO_ID,
+            clienteId: FAKE_CLIENTE_ID, 
+            tipo: 'factura', // Assuming from context, Gemini could classify this
+            origen: 'subido_por_usuario',
+            storagePath: `uploads/${selectedFile.name}`, // Placeholder
+            estatusOCR: 'listo',
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          };
+
+          const collectionRef = collection(firestore, `despachos/${FAKE_DESPACHO_ID}/documentos`);
+          await addDocumentNonBlocking(collectionRef, newDoc);
+
+          toast({
+            title: '¡Documento Procesado!',
+            description: `Se ha extraído la información de la factura con folio ${extractedData.folio}.`,
+          });
+
+        } catch (aiError) {
+           console.error("AI processing error:", aiError);
+           toast({
+            variant: "destructive",
+            title: "Error de Procesamiento",
+            description: "Gemini no pudo procesar el documento. Intenta con otro archivo.",
+          });
+        } finally {
+          setIsProcessing(false);
+          setIsUploadDialogOpen(false);
+          setSelectedFile(null);
+        }
+      };
+      reader.onerror = (error) => {
+        console.error("FileReader error:", error);
+        toast({
+          variant: "destructive",
+          title: "Error al leer el archivo",
+          description: "No se pudo leer el archivo seleccionado.",
+        });
+        setIsProcessing(false);
+      }
+    } catch (error) {
+      console.error("Upload error:", error);
+      toast({
+        variant: "destructive",
+        title: "Error de Carga",
+        description: "Ocurrió un error inesperado al cargar el archivo.",
+      });
+      setIsProcessing(false);
+    }
+  };
+
   return (
     <>
       <PageHeader title="Documentos">
         <div className="flex items-center gap-2">
-            <Button variant="outline">
-              <Download className="mr-2 h-4 w-4" />
-              Exportar a Excel
-            </Button>
-            <Button>
-              <PlusCircle className="mr-2 h-4 w-4" />
-              Cargar Documentos
-            </Button>
+          <Button variant="outline">
+            <Download className="mr-2 h-4 w-4" />
+            Exportar a Excel
+          </Button>
+          <Button onClick={() => setIsUploadDialogOpen(true)}>
+            <PlusCircle className="mr-2 h-4 w-4" />
+            Cargar Documentos
+          </Button>
         </div>
       </PageHeader>
-      
+
       <Card>
         <CardHeader>
           <CardTitle>Bandeja de Documentos</CardTitle>
-          <CardDescription>Filtra y gestiona todos los documentos contables.</CardDescription>
+          <CardDescription>
+            Filtra y gestiona todos los documentos contables.
+          </CardDescription>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-4">
             <Input placeholder="Buscar por folio o cliente..." />
             <Select>
@@ -108,25 +247,68 @@ export default function DocumentosPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {documents.map((doc) => {
-                  const statusInfo = statusMap[doc.status];
-                  return (
-                    <TableRow key={doc.id} className="cursor-pointer hover:bg-muted/50">
-                        <TableCell>{doc.date}</TableCell>
-                        <TableCell className="font-medium">{doc.client}</TableCell>
-                        <TableCell>{typeMap[doc.type]}</TableCell>
-                        <TableCell className="font-mono text-xs">{doc.folio}</TableCell>
-                        <TableCell className="text-center">
-                            <Badge variant={statusInfo.variant} className="capitalize">{statusInfo.text}</Badge>
-                        </TableCell>
-                        <TableCell className="text-right">{formatCurrency(doc.total)}</TableCell>
-                    </TableRow>
-                  )
+              {isLoading && (
+                 <TableRow>
+                    <TableCell colSpan={6} className="text-center">
+                        Cargando documentos...
+                    </TableCell>
+                 </TableRow>
+              )}
+              {!isLoading && documents && documents.map((doc) => {
+                const statusInfo = statusMap[doc.estatusOCR] || statusMap.pendiente;
+                return (
+                  <TableRow
+                    key={doc.id}
+                    className="cursor-pointer hover:bg-muted/50"
+                  >
+                    <TableCell>{formatDate(doc.fechaEmision)}</TableCell>
+                    {/* This should map clienteId to client name */}
+                    <TableCell className="font-medium">Cliente {doc.clienteId}</TableCell>
+                    <TableCell>{typeMap[doc.tipo] || doc.tipo}</TableCell>
+                    <TableCell className="font-mono text-xs">{doc.folio}</TableCell>
+                    <TableCell className="text-center">
+                      <Badge variant={statusInfo.variant} className="capitalize">
+                        {statusInfo.text}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="text-right">
+                      {formatCurrency(doc.total || 0)}
+                    </TableCell>
+                  </TableRow>
+                );
               })}
+               {!isLoading && (!documents || documents.length === 0) && (
+                 <TableRow>
+                    <TableCell colSpan={6} className="text-center">
+                        No hay documentos para mostrar. ¡Carga el primero!
+                    </TableCell>
+                 </TableRow>
+              )}
             </TableBody>
           </Table>
         </CardContent>
       </Card>
+      
+      <Dialog open={isUploadDialogOpen} onOpenChange={setIsUploadDialogOpen}>
+        <DialogContent>
+            <DialogHeader>
+                <DialogTitle>Cargar Nueva Factura</DialogTitle>
+                <DialogDescription>
+                    Selecciona un archivo PDF o de imagen para que Gemini extraiga la información.
+                </DialogDescription>
+            </DialogHeader>
+            <div className="grid gap-4 py-4">
+                <Input id="invoice-file" type="file" onChange={handleFileChange} accept="image/*,.pdf" />
+            </div>
+            <DialogFooter>
+                <Button variant="outline" onClick={() => setIsUploadDialogOpen(false)} disabled={isProcessing}>Cancelar</Button>
+                <Button onClick={handleUpload} disabled={!selectedFile || isProcessing}>
+                    {isProcessing && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                    {isProcessing ? "Procesando..." : "Cargar y Analizar"}
+                </Button>
+            </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }
