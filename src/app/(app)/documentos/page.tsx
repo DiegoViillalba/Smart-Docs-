@@ -107,6 +107,7 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
 
   const [isUploadDialogOpen, setIsUploadDialogOpen] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [processingStatus, setProcessingStatus] = useState('');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [selectedDoc, setSelectedDoc] = useState<Documento | null>(null);
   const [isDetailDialogOpen, setIsDetailDialogOpen] = useState(false);
@@ -219,18 +220,25 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
     }
 
     setIsProcessing(true);
+    setProcessingStatus("Iniciando carga...");
 
     try {
         const storagePath = `despachos/${despachoId}/clientes/${clientIdForUpload}/${Date.now()}_${selectedFile.name}`;
         const storageRef = ref(storage, storagePath);
+        
+        setProcessingStatus("Subiendo archivo...");
         const uploadTask = uploadBytesResumable(storageRef, selectedFile);
 
         uploadTask.on('state_changed', 
-            (snapshot) => { /* Observe state change events such as progress, pause, and resume */ }, 
+            (snapshot) => {
+                const progress = (snapshot.bytesTransferred / snapshot.totalBytes) * 100;
+                setProcessingStatus(`Subiendo... ${Math.round(progress)}%`);
+            }, 
             (error) => {
                 console.error("Upload failed:", error);
                 toast({ variant: "destructive", title: "Error de Carga", description: "No se pudo subir el archivo a Storage." });
                 setIsProcessing(false);
+                setProcessingStatus('');
             }, 
             async () => {
                 const downloadURL = await getDownloadURL(uploadTask.snapshot.ref);
@@ -241,7 +249,10 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
                 });
 
                 try {
+                    setProcessingStatus("Clasificando documento...");
                     const { category } = await summarizeAndClassifyDocument({ documentDataUri: dataUri });
+                    
+                    setProcessingStatus("Extrayendo información...");
                     let extractedData: any;
                     let docType = category.toLowerCase();
 
@@ -254,7 +265,8 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
                     } else {
                         throw new Error(`Tipo de documento '${category}' no soportado.`);
                     }
-
+                    
+                    setProcessingStatus("Guardando datos...");
                     const newDoc = {
                         ...extractedData,
                         despachoId: despachoId,
@@ -281,6 +293,7 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
                     setIsUploadDialogOpen(false);
                     setSelectedFile(null);
                     setSelectedClienteId('');
+                    setProcessingStatus('');
                 }
             }
         );
@@ -288,6 +301,7 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
       console.error("Upload error:", error);
       toast({ variant: "destructive", title: "Error de Carga", description: "Ocurrió un error inesperado al cargar el archivo." });
       setIsProcessing(false);
+      setProcessingStatus('');
     }
   };
   
@@ -556,7 +570,7 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
                 <Button variant="outline" onClick={() => setIsUploadDialogOpen(false)} disabled={isProcessing}>Cancelar</Button>
                 <Button onClick={handleUpload} disabled={!selectedFile || (isStaff && !selectedClienteId) || isProcessing}>
                     {isProcessing && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                    {isProcessing ? "Procesando..." : "Cargar y Analizar"}
+                    {isProcessing ? processingStatus : "Cargar y Analizar"}
                 </Button>
             </DialogFooter>
         </DialogContent>
