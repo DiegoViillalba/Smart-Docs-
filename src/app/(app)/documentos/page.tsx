@@ -54,6 +54,7 @@ import { UserProfileFetcher, UserProfile } from '@/components/dashboard/user-pro
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import * as XLSX from 'xlsx';
+import { CameraCapture } from '@/components/camera-capture';
 
 
 const statusMap: {
@@ -282,11 +283,11 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
         setSelectedDoc(null);
     }, 1000);
   }
-
-  const handleUpload = async () => {
+  
+  const handleProcessDocument = async (dataUri: string, fileName: string) => {
     const clientIdForUpload = isStaff ? selectedClienteId : userProfile.uid;
 
-    if (!selectedFile || !firestore || !userProfile) {
+    if (!firestore || !userProfile) {
         toast({ variant: "destructive", title: "Error", description: "Faltan dependencias para la carga." });
         return;
     };
@@ -296,58 +297,49 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
     }
 
     setIsProcessing(true);
-    
+
     try {
-        setProcessingStatus("Leyendo archivo...");
-        const dataUri = await new Promise<string>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => resolve(reader.result as string);
-            reader.onerror = (error) => reject(error);
-            reader.readAsDataURL(selectedFile);
-        });
+      setProcessingStatus("Clasificando documento...");
+      const { category } = await summarizeAndClassifyDocument({ documentDataUri: dataUri });
+      
+      setProcessingStatus("Extrayendo información...");
+      let extractedData: any;
+      let docType = category.toLowerCase();
 
-        setProcessingStatus("Clasificando documento...");
-        const { category } = await summarizeAndClassifyDocument({ documentDataUri: dataUri });
-        
-        setProcessingStatus("Extrayendo información...");
-        let extractedData: any;
-        let docType = category.toLowerCase();
+      if (docType === 'invoice' || docType === 'factura') {
+          extractedData = await extractInvoiceData({ documentDataUri: dataUri });
+          docType = 'factura';
+      } else if (docType === 'receipt' || docType === 'recibo') {
+          extractedData = await extractReceiptData({ documentDataUri: dataUri });
+          docType = 'recibo';
+      } else if (docType === 'bank statement' || docType === 'estado_cuenta') {
+          extractedData = await extractBankStatementData({ documentDataUri: dataUri });
+          docType = 'estado_cuenta';
+      } else {
+            extractedData = {};
+            docType = category.toLowerCase();
+      }
+      
+      setProcessingStatus("Guardando datos...");
+      const newDoc = {
+          ...extractedData,
+          despachoId: despachoId,
+          clienteId: clientIdForUpload, 
+          tipo: docType,
+          origen: 'subido_por_usuario',
+          storagePath: `despachos/${despachoId}/clientes/${clientIdForUpload}/${Date.now()}_${fileName}`,
+          estatusOCR: 'listo',
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+      };
 
-        if (docType === 'invoice' || docType === 'factura') {
-            extractedData = await extractInvoiceData({ documentDataUri: dataUri });
-            docType = 'factura';
-        } else if (docType === 'receipt' || docType === 'recibo') {
-            extractedData = await extractReceiptData({ documentDataUri: dataUri });
-            docType = 'recibo';
-        } else if (docType === 'bank statement' || docType === 'estado_cuenta') {
-            extractedData = await extractBankStatementData({ documentDataUri: dataUri });
-            docType = 'estado_cuenta';
-        } else {
-             extractedData = {};
-             docType = category.toLowerCase();
-        }
-        
-        setProcessingStatus("Guardando datos...");
-        const newDoc = {
-            ...extractedData,
-            despachoId: despachoId,
-            clienteId: clientIdForUpload, 
-            tipo: docType,
-            origen: 'subido_por_usuario',
-            storagePath: `despachos/${despachoId}/clientes/${clientIdForUpload}/${Date.now()}_${selectedFile.name}`,
-            estatusOCR: 'listo',
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
-        };
+      const collectionRef = collection(firestore, `despachos/${despachoId}/documentos`);
+      addDocumentNonBlocking(collectionRef, newDoc);
 
-        const collectionRef = collection(firestore, `despachos/${despachoId}/documentos`);
-        addDocumentNonBlocking(collectionRef, newDoc);
-
-        toast({ title: '¡Documento Procesado!', description: `Se ha extraído la información del documento tipo ${typeMap[docType] || docType}.` });
-
+      toast({ title: '¡Documento Procesado!', description: `Se ha extraído la información del documento tipo ${typeMap[docType] || docType}.` });
     } catch (error: any) {
-      console.error("Upload error:", error);
-      toast({ variant: "destructive", title: "Error de Carga", description: error.message || "Ocurrió un error inesperado al procesar el archivo." });
+        console.error("Upload error:", error);
+        toast({ variant: "destructive", title: "Error de Carga", description: error.message || "Ocurrió un error inesperado al procesar el archivo." });
     } finally {
         setIsProcessing(false);
         setIsUploadDialogOpen(false);
@@ -355,6 +347,24 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
         setSelectedClienteId('');
         setProcessingStatus('');
     }
+  }
+
+
+  const handleUploadFromFile = async () => {
+    if (!selectedFile) return;
+    setProcessingStatus("Leyendo archivo...");
+    const dataUri = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result as string);
+        reader.onerror = (error) => reject(error);
+        reader.readAsDataURL(selectedFile);
+    });
+    handleProcessDocument(dataUri, selectedFile.name);
+  };
+
+  const handleUploadFromCamera = (dataUri: string) => {
+    setProcessingStatus("Procesando captura...");
+    handleProcessDocument(dataUri, 'camera-capture.jpg');
   };
   
   const getClientNameById = (clientId: string) => {
@@ -775,36 +785,52 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
             <DialogHeader>
                 <DialogTitle>Cargar Nuevo Documento</DialogTitle>
                 <DialogDescription>
-                    {isStaff ? "Selecciona un cliente y un archivo para que Gemini extraiga la información." : "Selecciona un documento para subir y que Gemini lo analice."}
+                    {isStaff ? "Selecciona un cliente y un método de carga." : "Selecciona un método de carga para que Gemini analice tu documento."}
                 </DialogDescription>
             </DialogHeader>
-            <div className="grid gap-4 py-4">
-                {isStaff && <div className="space-y-2">
-                    <Label htmlFor="cliente-selector">Cliente</Label>
-                     <Select onValueChange={setSelectedClienteId}>
-                        <SelectTrigger id='cliente-selector'>
-                            <SelectValue placeholder="Selecciona un cliente" />
-                        </SelectTrigger>
-                        <SelectContent>
-                            {isLoadingClients ? <SelectItem value="loading" disabled>Cargando...</SelectItem> :
-                             clients?.map(client => (
-                                <SelectItem key={client.id} value={client.id}>{client.razonSocial}</SelectItem>
-                            ))}
-                        </SelectContent>
-                    </Select>
-                </div>}
-                 <div className="space-y-2">
-                    <Label htmlFor="invoice-file">Archivo</Label>
-                    <Input id="invoice-file" type="file" onChange={handleFileChange} accept="image/*,.pdf" />
-                </div>
-            </div>
-            <DialogFooter>
-                <Button variant="outline" onClick={() => setIsUploadDialogOpen(false)} disabled={isProcessing}>Cancelar</Button>
-                <Button onClick={handleUpload} disabled={!selectedFile || (isStaff && !selectedClienteId) || isProcessing}>
-                    {isProcessing && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                    {isProcessing ? processingStatus : "Cargar y Analizar"}
-                </Button>
-            </DialogFooter>
+
+            {isStaff && <div className="space-y-2 py-4">
+                <Label htmlFor="cliente-selector">Cliente</Label>
+                    <Select onValueChange={setSelectedClienteId}>
+                    <SelectTrigger id='cliente-selector'>
+                        <SelectValue placeholder="Selecciona un cliente" />
+                    </SelectTrigger>
+                    <SelectContent>
+                        {isLoadingClients ? <SelectItem value="loading" disabled>Cargando...</SelectItem> :
+                            clients?.map(client => (
+                            <SelectItem key={client.id} value={client.id}>{client.razonSocial}</SelectItem>
+                        ))}
+                    </SelectContent>
+                </Select>
+            </div>}
+            
+            <Tabs defaultValue="file" className="w-full">
+                <TabsList className="grid w-full grid-cols-2">
+                    <TabsTrigger value="file">Subir Archivo</TabsTrigger>
+                    <TabsTrigger value="camera">Usar Cámara</TabsTrigger>
+                </TabsList>
+                <TabsContent value="file">
+                    <div className="grid gap-4 py-4">
+                        <div className="space-y-2">
+                            <Label htmlFor="invoice-file">Archivo</Label>
+                            <Input id="invoice-file" type="file" onChange={handleFileChange} accept="image/*,.pdf" />
+                        </div>
+                    </div>
+                    <DialogFooter>
+                        <Button variant="outline" onClick={() => setIsUploadDialogOpen(false)} disabled={isProcessing}>Cancelar</Button>
+                        <Button onClick={handleUploadFromFile} disabled={!selectedFile || (isStaff && !selectedClienteId) || isProcessing}>
+                            {isProcessing && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                            {isProcessing ? processingStatus : "Cargar y Analizar"}
+                        </Button>
+                    </DialogFooter>
+                </TabsContent>
+                <TabsContent value="camera">
+                     <div className="py-4">
+                        <CameraCapture onCapture={handleUploadFromCamera} isProcessing={isProcessing}/>
+                     </div>
+                </TabsContent>
+            </Tabs>
+
         </DialogContent>
       </Dialog>
 
