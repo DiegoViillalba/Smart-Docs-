@@ -129,9 +129,10 @@ function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
   }, [firestore, despachoId, isStaff, userProfile.uid]);
 
   const clientsQuery = useMemoFirebase(() => {
-    if (!firestore || !despachoId) return null;
+    // Only staff should fetch the list of all clients.
+    if (!firestore || !despachoId || !isStaff) return null;
     return query(collection(firestore, `despachos/${despachoId}/clientes`));
-  }, [firestore, despachoId]);
+  }, [firestore, despachoId, isStaff]);
 
   const { data: documents, isLoading } = useCollection(documentsQuery);
   const { data: clients, isLoading: isLoadingClients } = useCollection<Cliente>(clientsQuery);
