@@ -39,10 +39,10 @@ function ClientesContent({ userProfile }: { userProfile: UserProfile }) {
   });
   
   const despachoId = userProfile.despachoId;
-  const isStaff = userProfile.rol !== 'cliente';
+  const isStaff = userProfile && userProfile.rol !== 'cliente';
 
   const clientsQuery = useMemoFirebase(() => {
-    if (!firestore || !despachoId || !isStaff) return null; // Do not query if not staff
+    if (!firestore || !despachoId || !isStaff) return null;
     return query(collection(firestore, 'despachos', despachoId, 'clientes'));
   }, [firestore, despachoId, isStaff]);
 
@@ -73,17 +73,11 @@ function ClientesContent({ userProfile }: { userProfile: UserProfile }) {
     setIsSaving(true);
     
     try {
-        // IMPORTANT: We use the existing auth service from the provider, which is associated with the
-        // currently logged-in user (the staff member). We should NOT create a new auth instance here.
-        // We will create the client user in the backend or via a separate flow, not directly with the staff's auth.
-        // For this example, we will simulate the creation process.
-        
         // This is a temporary solution. In a real app, you would use a backend function (e.g., Firebase Function)
         // to create the user to avoid security issues and manage auth context properly.
         // The current method of using the client-side `createUserWithEmailAndPassword` by a staff member
         // is NOT standard practice as it logs the staff member out.
-        // For the purpose of this prototype, we'll proceed but acknowledge this limitation.
-
+        // For the purpose of this prototype, we will simulate the user creation and re-login the staff member.
         const userCredential = await createUserWithEmailAndPassword(authService, newClient.email, newClient.password);
         const user = userCredential.user;
         const uid = user.uid;
