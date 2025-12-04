@@ -21,7 +21,7 @@ export type ExtractInvoiceDataInput = z.infer<typeof ExtractInvoiceDataInputSche
 
 const ExtractInvoiceDataOutputSchema = z.object({
     fechaEmision: z.string().describe("La fecha de emisión del documento en formato ISO 8601 (YYYY-MM-DDTHH:mm:ss.sssZ).").optional(),
-    folio: z.string().describe("El número de folio o factura.").optional(),
+    folio: z.string().describe("El Folio Fiscal (UUID) de la factura. Este es el identificador más importante.").optional(),
     emisorRFC: z.string().describe("El RFC del emisor.").optional(),
     receptorRFC: z.string().describe("El RFC del receptor.").optional(),
     subtotal: z.number().describe("El monto del subtotal.").optional(),
@@ -46,9 +46,9 @@ const extractInvoiceDataPrompt = ai.definePrompt({
   name: 'extractInvoiceDataPrompt',
   input: {schema: ExtractInvoiceDataInputSchema},
   output: {schema: ExtractInvoiceDataOutputSchema},
-  prompt: `You are an expert accounting assistant in Mexico. Your task is to extract structured information from the provided document, which is an invoice (factura).
+  prompt: `You are an expert accounting assistant in Mexico. Your task is to extract structured information from the provided document, which is an invoice (factura or CFDI).
 
-Analyze the document carefully and extract the following fields. If a field is not present, do not include it in the output.
+Analyze the document carefully and extract the following fields. Pay special attention to the 'folio' field, which must be the **Folio Fiscal (UUID)**. This is a 36-character string (e.g., '123e4567-e89b-12d3-a456-426614174000'). If a field is not present, do not include it in the output.
 
 Document: {{media url=documentDataUri}}
 
