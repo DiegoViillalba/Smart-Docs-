@@ -14,12 +14,11 @@ import { Label } from '@/components/ui/label';
 import { Separator } from '@/components/ui/separator';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useFirebase, useMemoFirebase } from '@/firebase';
-import { UserProfileFetcher } from '@/components/dashboard/user-profile-fetcher';
+import { UserProfileFetcher, UserProfile } from '@/components/dashboard/user-profile-fetcher';
 import { doc, getDoc, updateDoc, arrayUnion, arrayRemove } from 'firebase/firestore';
 import { Loader2, PlusCircle, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useToast } from '@/hooks/use-toast';
-import { updateDocumentNonBlocking } from '@/firebase/non-blocking-updates';
 
 interface DespachoData {
   nombre: string;
@@ -30,7 +29,7 @@ interface ConfiguracionData {
     cuentasContables: string[];
 }
 
-function ConfiguracionContent({ despachoId }: { despachoId: string }) {
+function ConfiguracionContent({ userProfile }: { userProfile: UserProfile }) {
   const { firestore } = useFirebase();
   const { toast } = useToast();
   const [isLoading, setIsLoading] = useState(true);
@@ -39,11 +38,18 @@ function ConfiguracionContent({ despachoId }: { despachoId: string }) {
   const [newAccount, setNewAccount] = useState('');
   const [isSaving, setIsSaving] = useState(false);
 
+  const despachoId = userProfile.despachoId;
+  const isStaff = userProfile.rol !== 'cliente';
+
   const despachoRef = useMemoFirebase(() => doc(firestore, 'despachos', despachoId), [firestore, despachoId]);
   const configRef = useMemoFirebase(() => doc(firestore, `despachos/${despachoId}/configuracionDespacho`, 'main'), [firestore, despachoId]);
 
 
   useEffect(() => {
+    if (!isStaff) {
+        setIsLoading(false);
+        return;
+    }
     const fetchData = async () => {
       setIsLoading(true);
       try {
@@ -70,7 +76,7 @@ function ConfiguracionContent({ despachoId }: { despachoId: string }) {
     };
 
     fetchData();
-  }, [despachoRef, configRef, toast]);
+  }, [despachoRef, configRef, toast, isStaff]);
   
   const handleDespachoUpdate = () => {
     setIsSaving(true);
@@ -126,6 +132,17 @@ function ConfiguracionContent({ despachoId }: { despachoId: string }) {
             <Loader2 className="h-8 w-8 animate-spin" />
         </div>
     );
+  }
+
+  if (!isStaff) {
+    return (
+         <Card>
+            <CardHeader>
+                <CardTitle>Acceso Restringido</CardTitle>
+                <CardDescription>Esta sección solo está disponible para el personal del despacho.</CardDescription>
+            </CardHeader>
+        </Card>
+    )
   }
 
   return (
@@ -209,7 +226,7 @@ function ConfiguracionContent({ despachoId }: { despachoId: string }) {
 export default function ConfiguracionPage() {
     return (
         <UserProfileFetcher>
-            {(despachoId) => <ConfiguracionContent despachoId={despachoId} />}
+            {(userProfile) => <ConfiguracionContent userProfile={userProfile} />}
         </UserProfileFetcher>
     )
 }

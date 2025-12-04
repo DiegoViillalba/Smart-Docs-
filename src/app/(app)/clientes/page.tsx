@@ -15,7 +15,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
-import { UserProfileFetcher } from "@/components/dashboard/user-profile-fetcher";
+import { UserProfileFetcher, UserProfile } from "@/components/dashboard/user-profile-fetcher";
 import { useFirebase, useMemoFirebase } from "@/firebase";
 import { useCollection } from "@/firebase/firestore/use-collection";
 import { collection, query, doc, writeBatch } from "firebase/firestore";
@@ -24,8 +24,8 @@ import { useToast } from "@/hooks/use-toast";
 import { createUserWithEmailAndPassword } from "firebase/auth";
 
 
-function ClientesContent({ despachoId }: { despachoId: string }) {
-  const { firestore, auth: authService } = useFirebase(); // Renamed auth to authService to avoid conflict
+function ClientesContent({ userProfile }: { userProfile: UserProfile }) {
+  const { firestore, auth: authService } = useFirebase();
   const { toast } = useToast();
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -37,6 +37,9 @@ function ClientesContent({ despachoId }: { despachoId: string }) {
     telefono: '',
     password: '',
   });
+  
+  const despachoId = userProfile.despachoId;
+  const isStaff = userProfile.rol !== 'cliente';
 
   const clientsQuery = useMemoFirebase(() => {
     if (!firestore || !despachoId) return null;
@@ -70,17 +73,12 @@ function ClientesContent({ despachoId }: { despachoId: string }) {
     setIsSaving(true);
     
     try {
-        // We cannot use the current user's auth context for this, so we need a temporary one.
-        // This is not ideal, but it's the client-side way to create a user.
-        const tempAuth = authService;
-        const userCredential = await createUserWithEmailAndPassword(tempAuth, newClient.email, newClient.password);
+        const userCredential = await createUserWithEmailAndPassword(authService, newClient.email, newClient.password);
         const user = userCredential.user;
         const uid = user.uid;
 
-        // Use a batch to ensure atomic writes
         const batch = writeBatch(firestore);
 
-        // 2. Create the user document in the 'usuarios' subcollection
         const userDocRef = doc(firestore, `despachos/${despachoId}/usuarios/${uid}`);
         batch.set(userDocRef, {
             uid: uid,
@@ -90,7 +88,6 @@ function ClientesContent({ despachoId }: { despachoId: string }) {
             rol: 'cliente',
         });
 
-        // 3. Create the client document in the 'clientes' subcollection
         const clienteDocRef = doc(firestore, `despachos/${despachoId}/clientes/${uid}`);
         batch.set(clienteDocRef, {
             id: uid,
@@ -133,51 +130,53 @@ function ClientesContent({ despachoId }: { despachoId: string }) {
   return (
     <>
       <PageHeader title="Clientes">
-        <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
-          <DialogTrigger asChild>
-            <Button>
-              <PlusCircle className="mr-2 h-4 w-4" />
-              Agregar Cliente
-            </Button>
-          </DialogTrigger>
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>Agregar Nuevo Cliente</DialogTitle>
-              <DialogDescription>
-                Introduce los datos del nuevo cliente. Se creará una cuenta para que pueda iniciar sesión.
-              </DialogDescription>
-            </DialogHeader>
-            <div className="grid gap-4 py-4">
-              <div className="space-y-2">
-                <Label htmlFor="razonSocial">Razón Social</Label>
-                <Input id="razonSocial" value={newClient.razonSocial} onChange={handleInputChange} placeholder="Nombre completo o razón social"/>
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="rfc">RFC</Label>
-                <Input id="rfc" value={newClient.rfc} onChange={handleInputChange} placeholder="XAXX010101000"/>
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="email">Email de Acceso</Label>
-                <Input id="email" type="email" value={newClient.email} onChange={handleInputChange} placeholder="contacto@cliente.com"/>
-              </div>
-               <div className="space-y-2">
-                <Label htmlFor="password">Contraseña</Label>
-                <Input id="password" type="password" value={newClient.password} onChange={handleInputChange} placeholder="Mínimo 6 caracteres"/>
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="telefono">Teléfono</Label>
-                <Input id="telefono" value={newClient.telefono} onChange={handleInputChange} placeholder="55 1234 5678"/>
-              </div>
-            </div>
-            <DialogFooter>
-              <Button variant="outline" onClick={() => setIsDialogOpen(false)}>Cancelar</Button>
-              <Button onClick={handleAddClient} disabled={isSaving}>
-                {isSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin"/>}
-                Guardar Cliente
+        {isStaff && (
+          <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
+            <DialogTrigger asChild>
+              <Button>
+                <PlusCircle className="mr-2 h-4 w-4" />
+                Agregar Cliente
               </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+            </DialogTrigger>
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>Agregar Nuevo Cliente</DialogTitle>
+                <DialogDescription>
+                  Introduce los datos del nuevo cliente. Se creará una cuenta para que pueda iniciar sesión.
+                </DialogDescription>
+              </DialogHeader>
+              <div className="grid gap-4 py-4">
+                <div className="space-y-2">
+                  <Label htmlFor="razonSocial">Razón Social</Label>
+                  <Input id="razonSocial" value={newClient.razonSocial} onChange={handleInputChange} placeholder="Nombre completo o razón social"/>
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="rfc">RFC</Label>
+                  <Input id="rfc" value={newClient.rfc} onChange={handleInputChange} placeholder="XAXX010101000"/>
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="email">Email de Acceso</Label>
+                  <Input id="email" type="email" value={newClient.email} onChange={handleInputChange} placeholder="contacto@cliente.com"/>
+                </div>
+                 <div className="space-y-2">
+                  <Label htmlFor="password">Contraseña</Label>
+                  <Input id="password" type="password" value={newClient.password} onChange={handleInputChange} placeholder="Mínimo 6 caracteres"/>
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="telefono">Teléfono</Label>
+                  <Input id="telefono" value={newClient.telefono} onChange={handleInputChange} placeholder="55 1234 5678"/>
+                </div>
+              </div>
+              <DialogFooter>
+                <Button variant="outline" onClick={() => setIsDialogOpen(false)}>Cancelar</Button>
+                <Button onClick={handleAddClient} disabled={isSaving}>
+                  {isSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin"/>}
+                  Guardar Cliente
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+        )}
       </PageHeader>
       
       <Card>
@@ -234,7 +233,7 @@ function ClientesContent({ despachoId }: { despachoId: string }) {
 export default function ClientesPage() {
     return (
         <UserProfileFetcher>
-            {(despachoId) => <ClientesContent despachoId={despachoId} />}
+            {(userProfile) => <ClientesContent userProfile={userProfile} />}
         </UserProfileFetcher>
     )
 }

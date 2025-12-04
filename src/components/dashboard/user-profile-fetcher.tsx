@@ -1,7 +1,7 @@
 'use client';
 
 import { useUser, useFirebase } from "@/firebase";
-import { collection, getDocs, query, where, doc, setDoc, addDoc, getDoc } from "firebase/firestore";
+import { collection, getDocs, query, where, doc, setDoc, addDoc, getDoc, DocumentData } from "firebase/firestore";
 import { useEffect, useState } from "react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../ui/card";
 import { Label } from "../ui/label";
@@ -107,10 +107,19 @@ function AssociateDespacho({ user, onAssociation }: { user: any, onAssociation: 
     )
 }
 
-export function UserProfileFetcher({ children }: { children: (despachoId: string) => React.ReactNode }) {
+export interface UserProfile extends DocumentData {
+    uid: string;
+    despachoId: string;
+    nombre: string;
+    email: string;
+    rol: 'owner' | 'contador' | 'asistente' | 'cliente';
+}
+
+
+export function UserProfileFetcher({ children }: { children: (userProfile: UserProfile) => React.ReactNode }) {
     const { user, isUserLoading } = useUser();
     const { firestore } = useFirebase();
-    const [despachoId, setDespachoId] = useState<string | null>(null);
+    const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
     const [loading, setLoading] = useState(true);
 
     useEffect(() => {
@@ -132,14 +141,13 @@ export function UserProfileFetcher({ children }: { children: (despachoId: string
                     const userDocSnap = await getDoc(userDocRef);
                     
                     if (userDocSnap.exists()) {
-                        const userData = userDocSnap.data();
-                        setDespachoId(userData.despachoId);
+                        const userData = userDocSnap.data() as UserProfile;
+                        setUserProfile(userData);
                         found = true;
                         break;
                     }
                 } catch(e) {
                     // This can fail due to security rules, which is expected. We just continue.
-                    // console.warn(`Could not check for user in despacho ${despachoDoc.id}. This is expected if user is not a member.`, e);
                 }
             }
             if (!found) {
@@ -152,21 +160,30 @@ export function UserProfileFetcher({ children }: { children: (despachoId: string
 
     }, [user, isUserLoading, firestore]);
     
-    const handleAssociation = (newDespachoId: string) => {
-        setDespachoId(newDespachoId);
+    const handleAssociation = (despachoId: string) => {
+        // Refetch profile after association
+        const fetchProfile = async () => {
+             if (!user || !firestore) return;
+             const userDocRef = doc(firestore, `despachos/${despachoId}/usuarios`, user.uid);
+             const userDocSnap = await getDoc(userDocRef);
+             if (userDocSnap.exists()) {
+                 setUserProfile(userDocSnap.data() as UserProfile);
+             }
+        }
+        fetchProfile();
     }
 
     if (loading || isUserLoading) {
-        return <div className="flex h-screen w-full items-center justify-center">Cargando perfil de usuario...</div>;
+        return <div className="flex h-full w-full items-center justify-center p-4">Cargando perfil de usuario...</div>;
     }
 
-    if (!despachoId && user) {
+    if (!userProfile && user) {
         return <AssociateDespacho user={user} onAssociation={handleAssociation} />;
     }
     
-    if (!despachoId && !user) {
+    if (!userProfile && !user) {
          return <div className="flex h-screen w-full items-center justify-center">Inicia sesión para continuar.</div>;
     }
 
-    return <>{children(despachoId!)}</>;
+    return <>{children(userProfile!)}</>;
 }

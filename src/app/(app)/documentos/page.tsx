@@ -48,13 +48,13 @@ import { Label } from '@/components/ui/label';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Separator } from '@/components/ui/separator';
 import { useState, ChangeEvent, useEffect } from 'react';
-import { useFirebase, useMemoFirebase, useUser } from '@/firebase';
+import { useFirebase, useMemoFirebase } from '@/firebase';
 import { useCollection } from '@/firebase/firestore/use-collection';
-import { collection, query, doc } from 'firebase/firestore';
+import { collection, query, where, doc } from 'firebase/firestore';
 import { extractInvoiceData } from '@/ai/flows/extract-invoice-data';
 import { addDocumentNonBlocking, deleteDocumentNonBlocking, updateDocumentNonBlocking } from '@/firebase/non-blocking-updates';
 import { useToast } from '@/hooks/use-toast';
-import { UserProfileFetcher } from '@/components/dashboard/user-profile-fetcher';
+import { UserProfileFetcher, UserProfile } from '@/components/dashboard/user-profile-fetcher';
 
 const statusMap: {
   [key: string]: {
@@ -103,9 +103,8 @@ type Cliente = {
 }
 
 
-function DocumentosContent({ despachoId }: { despachoId: string }) {
+function DocumentosContent({ userProfile }: { userProfile: UserProfile }) {
   const { firestore } = useFirebase();
-  const { user, isUserLoading } = useUser();
   const { toast } = useToast();
 
   const [isUploadDialogOpen, setIsUploadDialogOpen] = useState(false);
@@ -116,13 +115,18 @@ function DocumentosContent({ despachoId }: { despachoId: string }) {
   const [isSaving, setIsSaving] = useState(false);
   const [selectedClienteId, setSelectedClienteId] = useState<string>('');
 
+  const despachoId = userProfile.despachoId;
+  const isStaff = userProfile.rol !== 'cliente';
 
   const documentsQuery = useMemoFirebase(() => {
     if (!firestore || !despachoId) return null;
-    return query(
-      collection(firestore, `despachos/${despachoId}/documentos`),
-    );
-  }, [firestore, despachoId]);
+    let baseQuery = collection(firestore, `despachos/${despachoId}/documentos`);
+    // If user is a client, only show their documents
+    if (!isStaff) {
+        return query(baseQuery, where("clienteId", "==", userProfile.uid));
+    }
+    return query(baseQuery);
+  }, [firestore, despachoId, isStaff, userProfile.uid]);
 
   const clientsQuery = useMemoFirebase(() => {
     if (!firestore || !despachoId) return null;
@@ -204,15 +208,17 @@ function DocumentosContent({ despachoId }: { despachoId: string }) {
   }
 
   const handleUpload = async () => {
-    if (!selectedFile || !firestore || !user) {
+    const clientIdForUpload = isStaff ? selectedClienteId : userProfile.uid;
+
+    if (!selectedFile || !firestore || !userProfile) {
         toast({
             variant: "destructive",
             title: "Error de carga",
-            description: "Asegúrate de haber seleccionado un archivo y un cliente.",
+            description: "Asegúrate de haber seleccionado un archivo.",
         });
         return;
     };
-    if (!selectedClienteId) {
+    if (!clientIdForUpload) {
         toast({
             variant: "destructive",
             title: "Cliente no seleccionado",
@@ -235,10 +241,10 @@ function DocumentosContent({ despachoId }: { despachoId: string }) {
           const newDoc = {
             ...extractedData,
             despachoId: despachoId,
-            clienteId: selectedClienteId, 
+            clienteId: clientIdForUpload, 
             tipo: extractedData.folio ? 'factura' : 'otro',
             origen: 'subido_por_usuario',
-            storagePath: `uploads/${user.uid}/${selectedFile.name}`, // Placeholder
+            storagePath: `uploads/${userProfile.uid}/${selectedFile.name}`, // Placeholder
             estatusOCR: 'listo',
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString(),
@@ -287,21 +293,22 @@ function DocumentosContent({ despachoId }: { despachoId: string }) {
   };
   
   const getClientNameById = (clientId: string) => {
+    if (!isStaff && clientId === userProfile.uid) return userProfile.nombre;
     const client = clients?.find(c => c.id === clientId);
     return client?.razonSocial || clientId;
   };
   
-  const tableIsLoading = isLoading || isUserLoading;
+  const tableIsLoading = isLoading;
 
   return (
     <>
       <PageHeader title="Documentos">
         <div className="flex items-center gap-2">
-          <Button variant="outline">
+          {isStaff && <Button variant="outline">
             <Download className="mr-2 h-4 w-4" />
             Exportar a Excel
-          </Button>
-          <Button onClick={() => setIsUploadDialogOpen(true)} disabled={isUserLoading}>
+          </Button>}
+          <Button onClick={() => setIsUploadDialogOpen(true)}>
             <PlusCircle className="mr-2 h-4 w-4" />
             Cargar Documento
           </Button>
@@ -312,9 +319,9 @@ function DocumentosContent({ despachoId }: { despachoId: string }) {
         <CardHeader>
           <CardTitle>Bandeja de Documentos</CardTitle>
           <CardDescription>
-            Filtra y gestiona todos los documentos contables.
+            {isStaff ? 'Filtra y gestiona todos los documentos contables.' : 'Aquí puedes ver todos tus documentos cargados.'}
           </CardDescription>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-4">
+          {isStaff && <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-4">
             <Input placeholder="Buscar por folio o cliente..." />
             <Select>
               <SelectTrigger>
@@ -350,14 +357,14 @@ function DocumentosContent({ despachoId }: { despachoId: string }) {
                 <SelectItem value="error">Error</SelectItem>
               </SelectContent>
             </Select>
-          </div>
+          </div>}
         </CardHeader>
         <CardContent>
           <Table>
             <TableHeader>
               <TableRow>
                 <TableHead>Fecha</TableHead>
-                <TableHead>Cliente</TableHead>
+                {isStaff && <TableHead>Cliente</TableHead>}
                 <TableHead>Tipo</TableHead>
                 <TableHead>Folio</TableHead>
                 <TableHead className="text-center">Estado</TableHead>
@@ -367,7 +374,7 @@ function DocumentosContent({ despachoId }: { despachoId: string }) {
             <TableBody>
               {tableIsLoading && (
                  <TableRow>
-                    <TableCell colSpan={6} className="text-center">
+                    <TableCell colSpan={isStaff ? 6 : 5} className="text-center">
                         <div className="flex justify-center items-center p-4">
                             <Loader2 className="h-6 w-6 animate-spin" /> <span className="ml-2">Cargando documentos...</span>
                         </div>
@@ -383,7 +390,7 @@ function DocumentosContent({ despachoId }: { despachoId: string }) {
                     onClick={() => handleRowClick(doc)}
                   >
                     <TableCell>{formatDate(doc.fechaEmision)}</TableCell>
-                    <TableCell className="font-medium">{getClientNameById(doc.clienteId)}</TableCell>
+                    {isStaff && <TableCell className="font-medium">{getClientNameById(doc.clienteId)}</TableCell>}
                     <TableCell>{typeMap[doc.tipo] || doc.tipo}</TableCell>
                     <TableCell className="font-mono text-xs">{doc.folio}</TableCell>
                     <TableCell className="text-center">
@@ -399,7 +406,7 @@ function DocumentosContent({ despachoId }: { despachoId: string }) {
               })}
                {!tableIsLoading && (!documents || documents.length === 0) && (
                  <TableRow>
-                    <TableCell colSpan={6} className="text-center">
+                    <TableCell colSpan={isStaff ? 6 : 5} className="text-center">
                         No hay documentos para mostrar. ¡Carga el primero!
                     </TableCell>
                  </TableRow>
@@ -414,11 +421,11 @@ function DocumentosContent({ despachoId }: { despachoId: string }) {
             <DialogHeader>
                 <DialogTitle>Cargar Nuevo Documento</DialogTitle>
                 <DialogDescription>
-                    Selecciona un cliente y un archivo para que Gemini extraiga la información.
+                    {isStaff ? "Selecciona un cliente y un archivo para que Gemini extraiga la información." : "Selecciona un documento para subir y que Gemini lo analice."}
                 </DialogDescription>
             </DialogHeader>
             <div className="grid gap-4 py-4">
-                <div className="space-y-2">
+                {isStaff && <div className="space-y-2">
                     <Label htmlFor="cliente-selector">Cliente</Label>
                      <Select onValueChange={setSelectedClienteId}>
                         <SelectTrigger id='cliente-selector'>
@@ -431,7 +438,7 @@ function DocumentosContent({ despachoId }: { despachoId: string }) {
                             ))}
                         </SelectContent>
                     </Select>
-                </div>
+                </div>}
                  <div className="space-y-2">
                     <Label htmlFor="invoice-file">Archivo</Label>
                     <Input id="invoice-file" type="file" onChange={handleFileChange} accept="image/*,.pdf" />
@@ -439,7 +446,7 @@ function DocumentosContent({ despachoId }: { despachoId: string }) {
             </div>
             <DialogFooter>
                 <Button variant="outline" onClick={() => setIsUploadDialogOpen(false)} disabled={isProcessing}>Cancelar</Button>
-                <Button onClick={handleUpload} disabled={!selectedFile || !selectedClienteId || isProcessing || isUserLoading}>
+                <Button onClick={handleUpload} disabled={!selectedFile || (isStaff && !selectedClienteId) || isProcessing}>
                     {isProcessing && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                     {isProcessing ? "Procesando..." : "Cargar y Analizar"}
                 </Button>
@@ -467,7 +474,7 @@ function DocumentosContent({ despachoId }: { despachoId: string }) {
                              <div className="grid grid-cols-2 gap-4">
                                 <div className="space-y-2">
                                     <Label htmlFor="tipo">Tipo</Label>
-                                    <Select value={selectedDoc.tipo} onValueChange={(v) => handleSelectedDocChange('tipo', v)}>
+                                    <Select value={selectedDoc.tipo} onValueChange={(v) => handleSelectedDocChange('tipo', v)} disabled={!isStaff}>
                                         <SelectTrigger id="tipo"><SelectValue /></SelectTrigger>
                                         <SelectContent>
                                             <SelectItem value="factura">Factura</SelectItem>
@@ -479,7 +486,7 @@ function DocumentosContent({ despachoId }: { despachoId: string }) {
                                 </div>
                                 <div className="space-y-2">
                                     <Label htmlFor="estatusOCR">Estado OCR</Label>
-                                     <Select value={selectedDoc.estatusOCR} onValueChange={(v) => handleSelectedDocChange('estatusOCR', v)}>
+                                     <Select value={selectedDoc.estatusOCR} onValueChange={(v) => handleSelectedDocChange('estatusOCR', v)} disabled={!isStaff}>
                                         <SelectTrigger id="estatusOCR"><SelectValue /></SelectTrigger>
                                         <SelectContent>
                                             <SelectItem value="listo">Listo</SelectItem>
@@ -493,63 +500,63 @@ function DocumentosContent({ despachoId }: { despachoId: string }) {
                             <div className="grid grid-cols-2 gap-4">
                                 <div className="space-y-2">
                                     <Label htmlFor="fechaEmision">Fecha Emisión</Label>
-                                    <Input id="fechaEmision" type="date" value={formatDate(selectedDoc.fechaEmision)} onChange={(e) => handleSelectedDocChange('fechaEmision', e.target.value)} />
+                                    <Input id="fechaEmision" type="date" value={formatDate(selectedDoc.fechaEmision)} onChange={(e) => handleSelectedDocChange('fechaEmision', e.target.value)} readOnly={!isStaff} />
                                 </div>
                                 <div className="space-y-2">
                                     <Label htmlFor="folio">Folio</Label>
-                                    <Input id="folio" value={selectedDoc.folio || ''} onChange={(e) => handleSelectedDocChange('folio', e.target.value)} />
+                                    <Input id="folio" value={selectedDoc.folio || ''} onChange={(e) => handleSelectedDocChange('folio', e.target.value)} readOnly={!isStaff} />
                                 </div>
                             </div>
                             <div className="grid grid-cols-2 gap-4">
                                 <div className="space-y-2">
                                     <Label htmlFor="emisorRFC">RFC Emisor</Label>
-                                    <Input id="emisorRFC" value={selectedDoc.emisorRFC || ''} onChange={(e) => handleSelectedDocChange('emisorRFC', e.target.value)} />
+                                    <Input id="emisorRFC" value={selectedDoc.emisorRFC || ''} onChange={(e) => handleSelectedDocChange('emisorRFC', e.target.value)} readOnly={!isStaff} />
                                 </div>
                                 <div className="space-y-2">
                                     <Label htmlFor="receptorRFC">RFC Receptor</Label>
-                                    <Input id="receptorRFC" value={selectedDoc.receptorRFC || ''} onChange={(e) => handleSelectedDocChange('receptorRFC', e.target.value)} />
+                                    <Input id="receptorRFC" value={selectedDoc.receptorRFC || ''} onChange={(e) => handleSelectedDocChange('receptorRFC', e.target.value)} readOnly={!isStaff} />
                                 </div>
                             </div>
                             <Separator />
                             <div className="grid grid-cols-3 gap-4">
                                 <div className="space-y-2">
                                     <Label htmlFor="subtotal">Subtotal</Label>
-                                    <Input id="subtotal" type="number" value={selectedDoc.subtotal || ''} onChange={(e) => handleSelectedDocChange('subtotal', e.target.value)} />
+                                    <Input id="subtotal" type="number" value={selectedDoc.subtotal || ''} onChange={(e) => handleSelectedDocChange('subtotal', e.target.value)} readOnly={!isStaff}/>
                                 </div>
                                 <div className="space-y-2">
                                     <Label htmlFor="iva">IVA</Label>
-                                    <Input id="iva" type="number" value={selectedDoc.iva || ''} onChange={(e) => handleSelectedDocChange('iva', e.target.value)} />
+                                    <Input id="iva" type="number" value={selectedDoc.iva || ''} onChange={(e) => handleSelectedDocChange('iva', e.target.value)} readOnly={!isStaff}/>
                                 </div>
                                 <div className="space-y-2">
                                     <Label htmlFor="total">Total</Label>
-                                    <Input id="total" type="number" value={selectedDoc.total || ''} onChange={(e) => handleSelectedDocChange('total', e.target.value)} />
+                                    <Input id="total" type="number" value={selectedDoc.total || ''} onChange={(e) => handleSelectedDocChange('total', e.target.value)} readOnly={!isStaff}/>
                                 </div>
                             </div>
                              <div className="grid grid-cols-2 gap-4">
                                 <div className="space-y-2">
                                     <Label htmlFor="moneda">Moneda</Label>
-                                    <Input id="moneda" value={selectedDoc.moneda || ''} onChange={(e) => handleSelectedDocChange('moneda', e.target.value)} />
+                                    <Input id="moneda" value={selectedDoc.moneda || ''} onChange={(e) => handleSelectedDocChange('moneda', e.target.value)} readOnly={!isStaff}/>
                                 </div>
                                 <div className="space-y-2">
                                     <Label htmlFor="periodo">Periodo</Label>
-                                    <Input id="periodo" placeholder="YYYY-MM" value={selectedDoc.periodo || ''} onChange={(e) => handleSelectedDocChange('periodo', e.target.value)} />
+                                    <Input id="periodo" placeholder="YYYY-MM" value={selectedDoc.periodo || ''} onChange={(e) => handleSelectedDocChange('periodo', e.target.value)} readOnly={!isStaff}/>
                                 </div>
                             </div>
                             <div className="grid grid-cols-2 gap-4">
                                 <div className="space-y-2">
                                     <Label htmlFor="formaPago">Forma de Pago</Label>
-                                    <Input id="formaPago" value={selectedDoc.formaPago || ''} onChange={(e) => handleSelectedDocChange('formaPago', e.target.value)} />
+                                    <Input id="formaPago" value={selectedDoc.formaPago || ''} onChange={(e) => handleSelectedDocChange('formaPago', e.target.value)} readOnly={!isStaff}/>
                                 </div>
                                 <div className="space-y-2">
                                     <Label htmlFor="cuentaBancaria">Cuenta Bancaria</Label>
-                                    <Input id="cuentaBancaria" value={selectedDoc.cuentaBancaria || ''} onChange={(e) => handleSelectedDocChange('cuentaBancaria', e.target.value)} />
+                                    <Input id="cuentaBancaria" value={selectedDoc.cuentaBancaria || ''} onChange={(e) => handleSelectedDocChange('cuentaBancaria', e.target.value)} readOnly={!isStaff}/>
                                 </div>
                             </div>
                              <Separator />
                              <div className="grid grid-cols-2 gap-4">
                                 <div className="space-y-2">
                                     <Label>Cliente</Label>
-                                    <Select value={selectedDoc.clienteId} onValueChange={(v) => handleSelectedDocChange('clienteId', v)}>
+                                    <Select value={selectedDoc.clienteId} onValueChange={(v) => handleSelectedDocChange('clienteId', v)} disabled={!isStaff}>
                                         <SelectTrigger><SelectValue /></SelectTrigger>
                                         <SelectContent>
                                             {isLoadingClients ? <SelectItem value="loading" disabled>Cargando...</SelectItem> :
@@ -570,7 +577,7 @@ function DocumentosContent({ despachoId }: { despachoId: string }) {
                             </div>
                         </div>
                     </ScrollArea>
-                    <SheetFooter className='pt-4'>
+                    {isStaff && <SheetFooter className='pt-4'>
                         <Button variant="destructive" onClick={handleDeleteDocument} disabled={isSaving}>
                            {isSaving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Trash2 className="mr-2 h-4 w-4" />} 
                            Eliminar
@@ -583,7 +590,7 @@ function DocumentosContent({ despachoId }: { despachoId: string }) {
                             {isSaving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
                             Guardar Cambios
                         </Button>
-                    </SheetFooter>
+                    </SheetFooter>}
                 </>
             ) : (
                 <div className="flex items-center justify-center h-full">
@@ -600,7 +607,7 @@ function DocumentosContent({ despachoId }: { despachoId: string }) {
 export default function DocumentosPage() {
     return (
         <UserProfileFetcher>
-            {(despachoId) => <DocumentosContent despachoId={despachoId} />}
+            {(userProfile) => <DocumentosContent userProfile={userProfile} />}
         </UserProfileFetcher>
     );
 }

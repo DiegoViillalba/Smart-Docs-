@@ -67,7 +67,8 @@ service cloud.firestore {
     }
 
     match /despachos/{despachoId}/usuarios/{usuarioId} {
-      allow get: if isUserOfDespacho(despachoId);
+      // Allow a user to read their own user document to find their despachoId.
+      allow get: if isOwner(usuarioId) || isUserOfDespacho(despachoId);
       allow list: if isUserOfDespacho(despachoId);
       // Allow creation if the request is made by a staff member of the despacho,
       // or if a user is creating their own record.
@@ -79,7 +80,10 @@ service cloud.firestore {
     match /despachos/{despachoId}/clientes/{clienteId} {
       // Staff can read all client data. A client can read their own.
       allow get: if (isUserOfDespacho(despachoId) && isDespachoStaff(despachoId)) || (isUserOfDespacho(despachoId) && isClient(despachoId) && isOwner(clienteId));
-      allow list, create, update, delete: if isUserOfDespacho(despachoId) && isDespachoStaff(despachoId);
+      allow list: if isUserOfDespacho(despachoId) && isDespachoStaff(despachoId);
+      // Allow creation only if the request is made by a staff member of the despacho
+      allow create: if isUserOfDespacho(despachoId) && isDespachoStaff(despachoId);
+      allow update, delete: if isUserOfDespacho(despachoId) && isDespachoStaff(despachoId);
     }
 
     match /despachos/{despachoId}/documentos/{documentoId} {

@@ -22,7 +22,7 @@ import StatCard from '@/components/dashboard/stat-card';
 import { useFirebase, useUser, useMemoFirebase } from '@/firebase';
 import { useCollection } from '@/firebase/firestore/use-collection';
 import { collection, query, limit } from 'firebase/firestore';
-import { UserProfileFetcher } from './user-profile-fetcher';
+import { UserProfile } from './user-profile-fetcher';
 
 const formatCurrency = (value: number | undefined) => {
   return new Intl.NumberFormat('es-MX', {
@@ -142,10 +142,24 @@ function DashboardContent({ despachoId }: { despachoId: string }) {
   );
 }
 
-export default function Dashboard() {
-    return (
-        <UserProfileFetcher>
-            {(despachoId) => <DashboardContent despachoId={despachoId} />}
-        </UserProfileFetcher>
-    );
+export default function Dashboard({ userProfile }: { userProfile: UserProfile }) {
+    if (userProfile.rol === 'cliente') {
+        // Render a different dashboard for clients
+        return (
+            <>
+                <PageHeader title={`Bienvenido, ${userProfile.nombre}`} />
+                <Card>
+                    <CardHeader>
+                        <CardTitle>Portal de Cliente</CardTitle>
+                        <CardDescription>Desde aquí puedes cargar y ver tus documentos.</CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                        <p>Funcionalidad específica para clientes próximamente.</p>
+                    </CardContent>
+                </Card>
+            </>
+        )
+    }
+
+    return <DashboardContent despachoId={userProfile.despachoId} />;
 }
