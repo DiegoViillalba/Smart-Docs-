@@ -21,7 +21,7 @@ import { Badge } from '@/components/ui/badge';
 import StatCard from '@/components/dashboard/stat-card';
 import { useFirebase, useUser, useMemoFirebase } from '@/firebase';
 import { useCollection } from '@/firebase/firestore/use-collection';
-import { collection, query, where, limit } from 'firebase/firestore';
+import { collection, query, where, limit, getDocs, Query } from 'firebase/firestore';
 import { useEffect, useState } from 'react';
 
 const formatCurrency = (value: number) => {
@@ -43,44 +43,42 @@ const statusMap: {
   error: { text: 'Error', variant: 'destructive' },
 };
 
-// This component will fetch the despachoId for the current user
 function UserProfileFetcher({ children }: { children: (despachoId: string) => React.ReactNode }) {
     const { user, isUserLoading } = useUser();
     const { firestore } = useFirebase();
     const [despachoId, setDespachoId] = useState<string | null>(null);
     const [loading, setLoading] = useState(true);
 
-    const userProfileQuery = useMemoFirebase(() => {
-        if (!firestore || !user?.uid) return null;
-        // This is a bit tricky, we need to find the user document, but it's nested under a despacho.
-        // For the dashboard, we'll assume a user belongs to ONE despacho and find it.
-        // A more robust solution might store despachoId in the auth token's custom claims.
-        return query(collection(firestore, `despachos/${user.uid.substring(0, 5)}/usuarios`), where('uid', '==', user.uid));
-    }, [firestore, user]);
-
-
-    // This effect will fetch user's despacho
     useEffect(() => {
         if (isUserLoading) return;
-        if (!user) {
+        if (!user || !firestore) {
             setLoading(false);
             return;
         }
 
-        // A simple but inefficient way to find the user's despacho.
-        // In a real app, this would be optimized, probably with custom claims.
-        const findDespacho = async () => {
-            if (firestore && user.email) {
-                if (user.email.includes('despacho-a')) {
-                    setDespachoId('despacho-a-123');
-                } else if (user.email.includes('despacho-b')) {
-                    setDespachoId('despacho-b-456');
+        const findUserDespacho = async () => {
+            setLoading(true);
+            // We need to query across all 'usuarios' subcollections in all 'despachos'
+            // This is inefficient but necessary without duplicating user data or using custom claims
+            const despachosRef = collection(firestore, 'despachos');
+            const despachosSnapshot = await getDocs(despachosRef);
+
+            for (const despachoDoc of despachosSnapshot.docs) {
+                const usuariosRef = collection(firestore, `despachos/${despachoDoc.id}/usuarios`);
+                const userQuery = query(usuariosRef, where('uid', '==', user.uid));
+                const userSnapshot = await getDocs(userQuery);
+
+                if (!userSnapshot.empty) {
+                    const userData = userSnapshot.docs[0].data();
+                    setDespachoId(userData.despachoId);
+                    break; // Found the user, stop searching
                 }
             }
             setLoading(false);
         };
 
-        findDespacho();
+        findUserDespacho();
+
     }, [user, isUserLoading, firestore]);
 
     if (loading || isUserLoading) {
@@ -88,7 +86,7 @@ function UserProfileFetcher({ children }: { children: (despachoId: string) => Re
     }
 
     if (!despachoId) {
-        return <p>No se pudo determinar el despacho del usuario.</p>;
+        return <p>No se pudo determinar el despacho del usuario. Asegúrate de que el usuario esté asignado a un despacho.</p>;
     }
 
     return <>{children(despachoId)}</>;
