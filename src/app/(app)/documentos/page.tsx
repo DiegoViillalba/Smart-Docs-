@@ -42,9 +42,9 @@ import { collection, query } from 'firebase/firestore';
 import { extractInvoiceData } from '@/ai/flows/extract-invoice-data';
 import { addDocumentNonBlocking } from '@/firebase/non-blocking-updates';
 import { useToast } from '@/hooks/use-toast';
+import { UserProfileFetcher } from '@/components/dashboard/user-profile-fetcher';
 
 // Mocks - assuming we have a logged in user and despacho
-const FAKE_DESPACHO_ID = 'despacho-123';
 const FAKE_CLIENTE_ID = 'CLI001'; // Should be dynamic in a real app
 
 const statusMap: {
@@ -65,13 +65,13 @@ const typeMap: { [key: string]: string } = {
   estado_cuenta: 'Estado de Cuenta',
 };
 
-const formatCurrency = (value: number) =>
+const formatCurrency = (value: number | null | undefined) =>
   new Intl.NumberFormat('es-MX', {
     style: 'currency',
     currency: 'MXN',
-  }).format(value);
+  }).format(value || 0);
 
-const formatDate = (dateString: string) => {
+const formatDate = (dateString: string | undefined) => {
   if (!dateString) return 'N/A';
   try {
     return new Date(dateString).toLocaleDateString('es-MX', {
@@ -84,8 +84,7 @@ const formatDate = (dateString: string) => {
   }
 };
 
-
-export default function DocumentosPage() {
+function DocumentosContent({ despachoId }: { despachoId: string }) {
   const { firestore } = useFirebase();
   const { user, isUserLoading } = useUser();
   const { toast } = useToast();
@@ -95,12 +94,11 @@ export default function DocumentosPage() {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
 
   const documentsQuery = useMemoFirebase(() => {
-    // Wait until firebase and user are available
-    if (!firestore || isUserLoading || !user) return null;
+    if (!firestore || !despachoId) return null;
     return query(
-      collection(firestore, `despachos/${FAKE_DESPACHO_ID}/documentos`),
+      collection(firestore, `despachos/${despachoId}/documentos`),
     );
-  }, [firestore, user, isUserLoading]);
+  }, [firestore, despachoId]);
 
   const { data: documents, isLoading } = useCollection(documentsQuery);
 
@@ -134,7 +132,7 @@ export default function DocumentosPage() {
           const newDoc = {
             ...extractedData,
             id: '', // Firestore will generate it
-            despachoId: FAKE_DESPACHO_ID,
+            despachoId: despachoId,
             clienteId: FAKE_CLIENTE_ID, 
             tipo: 'factura', // Assuming from context, Gemini could classify this
             origen: 'subido_por_usuario',
@@ -144,7 +142,7 @@ export default function DocumentosPage() {
             updatedAt: new Date().toISOString(),
           };
 
-          const collectionRef = collection(firestore, `despachos/${FAKE_DESPACHO_ID}/documentos`);
+          const collectionRef = collection(firestore, `despachos/${despachoId}/documentos`);
           addDocumentNonBlocking(collectionRef, newDoc);
 
           toast({
@@ -184,7 +182,7 @@ export default function DocumentosPage() {
       setIsProcessing(false);
     }
   };
-
+  
   const tableIsLoading = isLoading || isUserLoading;
 
   return (
@@ -283,7 +281,7 @@ export default function DocumentosPage() {
                       </Badge>
                     </TableCell>
                     <TableCell className="text-right">
-                      {formatCurrency(doc.total || 0)}
+                      {formatCurrency(doc.total)}
                     </TableCell>
                   </TableRow>
                 );
@@ -313,7 +311,7 @@ export default function DocumentosPage() {
             </div>
             <DialogFooter>
                 <Button variant="outline" onClick={() => setIsUploadDialogOpen(false)} disabled={isProcessing}>Cancelar</Button>
-                <Button onClick={handleUpload} disabled={!selectedFile || isProcessing}>
+                <Button onClick={handleUpload} disabled={!selectedFile || isProcessing || isUserLoading}>
                     {isProcessing && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                     {isProcessing ? "Procesando..." : "Cargar y Analizar"}
                 </Button>
@@ -322,4 +320,13 @@ export default function DocumentosPage() {
       </Dialog>
     </>
   );
+}
+
+
+export default function DocumentosPage() {
+    return (
+        <UserProfileFetcher>
+            {(despachoId) => <DocumentosContent despachoId={despachoId} />}
+        </UserProfileFetcher>
+    );
 }
