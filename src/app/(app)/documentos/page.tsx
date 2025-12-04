@@ -2,7 +2,7 @@
 
 import PageHeader from '@/components/page-header';
 import { Button } from '@/components/ui/button';
-import { Download, PlusCircle, Loader2 } from 'lucide-react';
+import { Download, PlusCircle, Loader2, Trash2, Save } from 'lucide-react';
 import {
   Table,
   TableBody,
@@ -35,12 +35,24 @@ import {
   DialogDescription,
   DialogFooter,
 } from '@/components/ui/dialog';
-import { useState, ChangeEvent } from 'react';
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  SheetDescription,
+  SheetFooter,
+  SheetClose,
+} from '@/components/ui/sheet';
+import { Label } from '@/components/ui/label';
+import { ScrollArea } from '@/components/ui/scroll-area';
+import { Separator } from '@/components/ui/separator';
+import { useState, ChangeEvent, useEffect } from 'react';
 import { useFirebase, useMemoFirebase, useUser } from '@/firebase';
 import { useCollection } from '@/firebase/firestore/use-collection';
-import { collection, query } from 'firebase/firestore';
+import { collection, query, doc } from 'firebase/firestore';
 import { extractInvoiceData } from '@/ai/flows/extract-invoice-data';
-import { addDocumentNonBlocking } from '@/firebase/non-blocking-updates';
+import { addDocumentNonBlocking, deleteDocumentNonBlocking, updateDocumentNonBlocking } from '@/firebase/non-blocking-updates';
 import { useToast } from '@/hooks/use-toast';
 import { UserProfileFetcher } from '@/components/dashboard/user-profile-fetcher';
 
@@ -74,15 +86,20 @@ const formatCurrency = (value: number | null | undefined) =>
 const formatDate = (dateString: string | undefined) => {
   if (!dateString) return 'N/A';
   try {
-    return new Date(dateString).toLocaleDateString('es-MX', {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-    });
+    // Handle ISO string and show YYYY-MM-DD for input
+    const date = new Date(dateString);
+    if (isNaN(date.getTime())) return dateString;
+    return date.toISOString().split('T')[0];
   } catch (e) {
     return dateString;
   }
 };
+
+type Documento = {
+  id: string;
+  [key: string]: any;
+};
+
 
 function DocumentosContent({ despachoId }: { despachoId: string }) {
   const { firestore } = useFirebase();
@@ -92,6 +109,10 @@ function DocumentosContent({ despachoId }: { despachoId: string }) {
   const [isUploadDialogOpen, setIsUploadDialogOpen] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [selectedDoc, setSelectedDoc] = useState<Documento | null>(null);
+  const [isDetailSheetOpen, setIsDetailSheetOpen] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+
 
   const documentsQuery = useMemoFirebase(() => {
     if (!firestore || !despachoId) return null;
@@ -101,12 +122,78 @@ function DocumentosContent({ despachoId }: { despachoId: string }) {
   }, [firestore, despachoId]);
 
   const { data: documents, isLoading } = useCollection(documentsQuery);
+  
+  useEffect(() => {
+    if (selectedDoc && documents) {
+      const updatedDoc = documents.find(d => d.id === selectedDoc.id);
+      if (updatedDoc) {
+        setSelectedDoc(updatedDoc);
+      }
+    }
+  }, [documents, selectedDoc]);
 
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
     if (event.target.files && event.target.files[0]) {
       setSelectedFile(event.target.files[0]);
     }
   };
+
+  const handleRowClick = (doc: Documento) => {
+    setSelectedDoc(doc);
+    setIsDetailSheetOpen(true);
+  };
+
+  const handleSelectedDocChange = (field: string, value: any) => {
+    if (selectedDoc) {
+      let processedValue = value;
+      const numberFields = ['subtotal', 'iva', 'total', 'confidenceScore'];
+      if (numberFields.includes(field)) {
+        processedValue = parseFloat(value) || 0;
+      }
+      setSelectedDoc({ ...selectedDoc, [field]: processedValue });
+    }
+  };
+  
+  const handleUpdateDocument = () => {
+    if (!selectedDoc || !firestore) return;
+    setIsSaving(true);
+    const docRef = doc(firestore, `despachos/${despachoId}/documentos`, selectedDoc.id);
+    const dataToUpdate = { ...selectedDoc };
+    delete dataToUpdate.id; // Don't save the ID inside the document
+    dataToUpdate.updatedAt = new Date().toISOString();
+
+    updateDocumentNonBlocking(docRef, dataToUpdate);
+    
+    toast({
+        title: "Actualización en progreso",
+        description: "Los cambios en el documento se están guardando.",
+    });
+    
+    // Optimistically update UI
+    setTimeout(() => {
+        setIsSaving(false);
+        setIsDetailSheetOpen(false);
+    }, 1000);
+  };
+
+  const handleDeleteDocument = () => {
+    if (!selectedDoc || !firestore) return;
+    setIsSaving(true);
+    const docRef = doc(firestore, `despachos/${despachoId}/documentos`, selectedDoc.id);
+    deleteDocumentNonBlocking(docRef);
+
+    toast({
+        title: "Eliminación en progreso",
+        description: "El documento se está eliminando.",
+        variant: "destructive"
+    });
+    
+    setTimeout(() => {
+        setIsSaving(false);
+        setIsDetailSheetOpen(false);
+        setSelectedDoc(null);
+    }, 1000);
+  }
 
   const handleUpload = async () => {
     if (!selectedFile || !firestore || !user) {
@@ -131,12 +218,11 @@ function DocumentosContent({ despachoId }: { despachoId: string }) {
           
           const newDoc = {
             ...extractedData,
-            id: '', // Firestore will generate it
             despachoId: despachoId,
             clienteId: FAKE_CLIENTE_ID, 
-            tipo: 'factura', // Assuming from context, Gemini could classify this
+            tipo: extractedData.folio ? 'factura' : 'otro', // Simple classification
             origen: 'subido_por_usuario',
-            storagePath: `uploads/${selectedFile.name}`, // Placeholder
+            storagePath: `uploads/${user.uid}/${selectedFile.name}`, // Placeholder
             estatusOCR: 'listo',
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString(),
@@ -147,7 +233,7 @@ function DocumentosContent({ despachoId }: { despachoId: string }) {
 
           toast({
             title: '¡Documento Procesado!',
-            description: `Se ha extraído la información de la factura con folio ${extractedData.folio}.`,
+            description: `Se ha extraído la información de la factura con folio ${extractedData.folio || 'desconocido'}.`,
           });
 
         } catch (aiError) {
@@ -259,7 +345,9 @@ function DocumentosContent({ despachoId }: { despachoId: string }) {
               {tableIsLoading && (
                  <TableRow>
                     <TableCell colSpan={6} className="text-center">
-                        Cargando documentos...
+                        <div className="flex justify-center items-center p-4">
+                            <Loader2 className="h-6 w-6 animate-spin" /> <span className="ml-2">Cargando documentos...</span>
+                        </div>
                     </TableCell>
                  </TableRow>
               )}
@@ -269,6 +357,7 @@ function DocumentosContent({ despachoId }: { despachoId: string }) {
                   <TableRow
                     key={doc.id}
                     className="cursor-pointer hover:bg-muted/50"
+                    onClick={() => handleRowClick(doc)}
                   >
                     <TableCell>{formatDate(doc.fechaEmision)}</TableCell>
                     {/* This should map clienteId to client name */}
@@ -318,6 +407,144 @@ function DocumentosContent({ despachoId }: { despachoId: string }) {
             </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <Sheet open={isDetailSheetOpen} onOpenChange={setIsDetailSheetOpen}>
+        <SheetContent className="sm:max-w-2xl w-full">
+            {selectedDoc ? (
+                <>
+                    <SheetHeader>
+                        <SheetTitle>Detalles del Documento</SheetTitle>
+                        <SheetDescription>
+                            Edita la información extraída por el modelo o clasifica manualmente el documento. Folio: {selectedDoc.folio || 'N/A'}
+                        </SheetDescription>
+                    </SheetHeader>
+                    <ScrollArea className="h-[calc(100%-120px)]">
+                        <div className="grid gap-4 py-4 px-1">
+                            <div className="grid grid-cols-4 items-center gap-4">
+                                <Label htmlFor="confidenceScore" className="text-right">Certeza (AI)</Label>
+                                <Input id="confidenceScore" value={(selectedDoc.confidenceScore || 0) * 100 + '%'} readOnly className="col-span-3 bg-muted" />
+                            </div>
+                            <Separator />
+                             <div className="grid grid-cols-2 gap-4">
+                                <div className="space-y-2">
+                                    <Label htmlFor="tipo">Tipo</Label>
+                                    <Select value={selectedDoc.tipo} onValueChange={(v) => handleSelectedDocChange('tipo', v)}>
+                                        <SelectTrigger id="tipo"><SelectValue /></SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="factura">Factura</SelectItem>
+                                            <SelectItem value="recibo">Recibo</SelectItem>
+                                            <SelectItem value="estado_cuenta">Estado de Cuenta</SelectItem>
+                                            <SelectItem value="otro">Otro</SelectItem>
+                                        </SelectContent>
+                                    </Select>
+                                </div>
+                                <div className="space-y-2">
+                                    <Label htmlFor="estatusOCR">Estado OCR</Label>
+                                     <Select value={selectedDoc.estatusOCR} onValueChange={(v) => handleSelectedDocChange('estatusOCR', v)}>
+                                        <SelectTrigger id="estatusOCR"><SelectValue /></SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="listo">Listo</SelectItem>
+                                            <SelectItem value="procesando">Procesando</SelectItem>
+                                            <SelectItem value="pendiente">Pendiente</SelectItem>
+                                            <SelectItem value="error">Error</SelectItem>
+                                        </SelectContent>
+                                    </Select>
+                                </div>
+                            </div>
+                            <div className="grid grid-cols-2 gap-4">
+                                <div className="space-y-2">
+                                    <Label htmlFor="fechaEmision">Fecha Emisión</Label>
+                                    <Input id="fechaEmision" type="date" value={formatDate(selectedDoc.fechaEmision)} onChange={(e) => handleSelectedDocChange('fechaEmision', e.target.value)} />
+                                </div>
+                                <div className="space-y-2">
+                                    <Label htmlFor="folio">Folio</Label>
+                                    <Input id="folio" value={selectedDoc.folio || ''} onChange={(e) => handleSelectedDocChange('folio', e.target.value)} />
+                                </div>
+                            </div>
+                            <div className="grid grid-cols-2 gap-4">
+                                <div className="space-y-2">
+                                    <Label htmlFor="emisorRFC">RFC Emisor</Label>
+                                    <Input id="emisorRFC" value={selectedDoc.emisorRFC || ''} onChange={(e) => handleSelectedDocChange('emisorRFC', e.target.value)} />
+                                </div>
+                                <div className="space-y-2">
+                                    <Label htmlFor="receptorRFC">RFC Receptor</Label>
+                                    <Input id="receptorRFC" value={selectedDoc.receptorRFC || ''} onChange={(e) => handleSelectedDocChange('receptorRFC', e.target.value)} />
+                                </div>
+                            </div>
+                            <Separator />
+                            <div className="grid grid-cols-3 gap-4">
+                                <div className="space-y-2">
+                                    <Label htmlFor="subtotal">Subtotal</Label>
+                                    <Input id="subtotal" type="number" value={selectedDoc.subtotal || ''} onChange={(e) => handleSelectedDocChange('subtotal', e.target.value)} />
+                                </div>
+                                <div className="space-y-2">
+                                    <Label htmlFor="iva">IVA</Label>
+                                    <Input id="iva" type="number" value={selectedDoc.iva || ''} onChange={(e) => handleSelectedDocChange('iva', e.target.value)} />
+                                </div>
+                                <div className="space-y-2">
+                                    <Label htmlFor="total">Total</Label>
+                                    <Input id="total" type="number" value={selectedDoc.total || ''} onChange={(e) => handleSelectedDocChange('total', e.target.value)} />
+                                </div>
+                            </div>
+                             <div className="grid grid-cols-2 gap-4">
+                                <div className="space-y-2">
+                                    <Label htmlFor="moneda">Moneda</Label>
+                                    <Input id="moneda" value={selectedDoc.moneda || ''} onChange={(e) => handleSelectedDocChange('moneda', e.target.value)} />
+                                </div>
+                                <div className="space-y-2">
+                                    <Label htmlFor="periodo">Periodo</Label>
+                                    <Input id="periodo" placeholder="YYYY-MM" value={selectedDoc.periodo || ''} onChange={(e) => handleSelectedDocChange('periodo', e.target.value)} />
+                                </div>
+                            </div>
+                            <div className="grid grid-cols-2 gap-4">
+                                <div className="space-y-2">
+                                    <Label htmlFor="formaPago">Forma de Pago</Label>
+                                    <Input id="formaPago" value={selectedDoc.formaPago || ''} onChange={(e) => handleSelectedDocChange('formaPago', e.target.value)} />
+                                </div>
+                                <div className="space-y-2">
+                                    <Label htmlFor="cuentaBancaria">Cuenta Bancaria</Label>
+                                    <Input id="cuentaBancaria" value={selectedDoc.cuentaBancaria || ''} onChange={(e) => handleSelectedDocChange('cuentaBancaria', e.target.value)} />
+                                </div>
+                            </div>
+                             <Separator />
+                             <div className="grid grid-cols-2 gap-4">
+                                <div className="space-y-2">
+                                    <Label>Cliente ID</Label>
+                                    <Input value={selectedDoc.clienteId || ''} readOnly className="bg-muted" />
+                                </div>
+                                 <div className="space-y-2">
+                                    <Label>Origen</Label>
+                                    <Input value={selectedDoc.origen || ''} readOnly className="bg-muted" />
+                                </div>
+                            </div>
+                             <div className="space-y-2">
+                                <Label>Storage Path</Label>
+                                <Input value={selectedDoc.storagePath || ''} readOnly className="bg-muted text-xs" />
+                            </div>
+                        </div>
+                    </ScrollArea>
+                    <SheetFooter className='pt-4'>
+                        <Button variant="destructive" onClick={handleDeleteDocument} disabled={isSaving}>
+                           {isSaving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Trash2 className="mr-2 h-4 w-4" />} 
+                           Eliminar
+                        </Button>
+                        <div className="flex-grow"></div>
+                        <SheetClose asChild>
+                            <Button variant="outline">Cancelar</Button>
+                        </SheetClose>
+                        <Button onClick={handleUpdateDocument} disabled={isSaving}>
+                            {isSaving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
+                            Guardar Cambios
+                        </Button>
+                    </SheetFooter>
+                </>
+            ) : (
+                <div className="flex items-center justify-center h-full">
+                    <p>Selecciona un documento para ver sus detalles.</p>
+                </div>
+            )}
+        </SheetContent>
+      </Sheet>
     </>
   );
 }
