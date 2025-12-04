@@ -36,7 +36,7 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog';
 import { useState, useMemo, ChangeEvent } from 'react';
-import { useFirebase } from '@/firebase';
+import { useFirebase, useMemoFirebase } from '@/firebase';
 import { useCollection } from '@/firebase/firestore/use-collection';
 import { collection, query, where } from 'firebase/firestore';
 import { extractInvoiceData } from '@/ai/flows/extract-invoice-data';
@@ -93,7 +93,7 @@ export default function DocumentosPage() {
   const [isProcessing, setIsProcessing] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
 
-  const documentsQuery = useMemo(() => {
+  const documentsQuery = useMemoFirebase(() => {
     if (!firestore) return null;
     return query(
       collection(firestore, `despachos/${FAKE_DESPACHO_ID}/documentos`),
