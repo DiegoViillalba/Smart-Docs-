@@ -35,10 +35,10 @@ import {
   DialogDescription,
   DialogFooter,
 } from '@/components/ui/dialog';
-import { useState, useMemo, ChangeEvent } from 'react';
+import { useState, ChangeEvent } from 'react';
 import { useFirebase, useMemoFirebase, useUser } from '@/firebase';
 import { useCollection } from '@/firebase/firestore/use-collection';
-import { collection, query, where } from 'firebase/firestore';
+import { collection, query } from 'firebase/firestore';
 import { extractInvoiceData } from '@/ai/flows/extract-invoice-data';
 import { addDocumentNonBlocking } from '@/firebase/non-blocking-updates';
 import { useToast } from '@/hooks/use-toast';
@@ -96,11 +96,11 @@ export default function DocumentosPage() {
 
   const documentsQuery = useMemoFirebase(() => {
     // Wait until firebase and user are available
-    if (!firestore || !user) return null;
+    if (!firestore || isUserLoading || !user) return null;
     return query(
       collection(firestore, `despachos/${FAKE_DESPACHO_ID}/documentos`),
     );
-  }, [firestore, user]);
+  }, [firestore, user, isUserLoading]);
 
   const { data: documents, isLoading } = useCollection(documentsQuery);
 
@@ -111,7 +111,14 @@ export default function DocumentosPage() {
   };
 
   const handleUpload = async () => {
-    if (!selectedFile || !firestore) return;
+    if (!selectedFile || !firestore || !user) {
+        toast({
+            variant: "destructive",
+            title: "Usuario no autenticado",
+            description: "Por favor, inicia sesión para cargar documentos.",
+        });
+        return;
+    };
 
     setIsProcessing(true);
 
@@ -188,7 +195,7 @@ export default function DocumentosPage() {
             <Download className="mr-2 h-4 w-4" />
             Exportar a Excel
           </Button>
-          <Button onClick={() => setIsUploadDialogOpen(true)}>
+          <Button onClick={() => setIsUploadDialogOpen(true)} disabled={isUserLoading}>
             <PlusCircle className="mr-2 h-4 w-4" />
             Cargar Documentos
           </Button>
