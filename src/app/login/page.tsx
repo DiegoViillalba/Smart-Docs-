@@ -34,6 +34,7 @@ export default function LoginPage() {
   const [role, setRole] = useState<'owner' | 'contador' | 'asistente' | 'cliente'>('contador');
   const [despachoNombre, setDespachoNombre] = useState('');
   const [despachoRfc, setDespachoRfc] = useState('');
+  const [clienteRfc, setClienteRfc] = useState('');
   const [isSignUp, setIsSignUp] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
 
@@ -45,7 +46,6 @@ export default function LoginPage() {
 
   useEffect(() => {
     if (userError) {
-      // Don't show toast for invalid-credential during sign-up flow, as we handle it
       if(isSignUp && userError.code === 'auth/email-already-in-use') {
          toast({
             variant: 'destructive',
@@ -80,7 +80,16 @@ export default function LoginPage() {
         toast({
           variant: 'destructive',
           title: 'Campos requeridos',
-          description: 'Por favor, completa tu nombre y el RFC del despacho.',
+          description: 'Por favor, completa todos los campos requeridos.',
+        });
+        setIsProcessing(false);
+        return;
+      }
+      if (role === 'cliente' && !clienteRfc) {
+         toast({
+          variant: 'destructive',
+          title: 'Campos requeridos',
+          description: 'Debes proporcionar tu RFC personal o de empresa.',
         });
         setIsProcessing(false);
         return;
@@ -116,7 +125,6 @@ export default function LoginPage() {
                     description: "No se encontró un despacho con el RFC proporcionado. Verifica el RFC o contacta al despacho.",
                 });
                 setIsProcessing(false);
-                // We need to delete the created user as they can't be associated with a despacho
                 await newUser.delete();
                 return;
             }
@@ -130,8 +138,8 @@ export default function LoginPage() {
             };
             const despachoDocRef = await addDoc(despachosRef, newDespachoDoc);
             despachoId = despachoDocRef.id;
-            // The first user of a new despacho is the owner, unless a different staff role was selected.
-            finalUserRole = role === 'contador' || role === 'asistente' ? role : 'owner';
+            
+            finalUserRole = (role === 'contador' || role === 'asistente') ? role : 'owner';
             
             const configDocRef = doc(firestore, `despachos/${despachoId}/configuracionDespacho`, 'main');
             await setDoc(configDocRef, {
@@ -161,7 +169,7 @@ export default function LoginPage() {
                 id: newUser.uid, // Use auth uid as client id
                 despachoId: despachoId,
                 razonSocial: name,
-                rfc: despachoRfc, // RFC provided during signup is the client's RFC
+                rfc: clienteRfc, // Use the client's own RFC
                 email: newUser.email,
             }, { merge: true });
         }
@@ -173,10 +181,7 @@ export default function LoginPage() {
         });
       } catch (e: any) {
         console.error("Error during sign up process: ", e);
-        // Avoid showing a generic error if we already showed a specific one.
-        if (e.message.includes("No se encontró un despacho")) {
-            // This case is already handled by the toast above, so we just stop processing.
-        } else {
+        if (e.code !== 'auth/email-already-in-use') {
              toast({
                 variant: 'destructive',
                 title: 'Error de registro',
@@ -210,6 +215,7 @@ export default function LoginPage() {
     setName('');
     setDespachoNombre('');
     setDespachoRfc('');
+    setClienteRfc('');
     setRole('contador');
   }
 
@@ -241,18 +247,26 @@ export default function LoginPage() {
                   <Label htmlFor="name">{role === 'cliente' ? 'Razón Social' : 'Nombre Completo'}</Label>
                   <Input id="name" type="text" placeholder={role === 'cliente' ? 'Tu Razón Social' : 'Tu nombre'} value={name} onChange={(e) => setName(e.target.value)} required disabled={isProcessing} />
                 </div>
-                <div className="grid grid-cols-2 gap-4">
-                    <div className="space-y-2 col-span-2">
-                        <Label htmlFor="despachoRfc">{role === 'cliente' ? 'Tu RFC' : 'RFC del Despacho'}</Label>
-                        <Input id="despachoRfc" type="text" placeholder="RFC" value={despachoRfc} onChange={(e) => setDespachoRfc(e.target.value)} required disabled={isProcessing} />
-                    </div>
-                     {role !== 'cliente' && (
-                        <div className="space-y-2 col-span-2">
-                            <Label htmlFor="despachoNombre">Nombre del Despacho</Label>
-                            <Input id="despachoNombre" type="text" placeholder="Mi Despacho Contable" value={despachoNombre} onChange={(e) => setDespachoNombre(e.target.value)} required disabled={isProcessing} />
-                        </div>
-                     )}
+
+                {role === 'cliente' && (
+                  <div className="space-y-2">
+                    <Label htmlFor="clienteRfc">Tu RFC (Personal o de Empresa)</Label>
+                    <Input id="clienteRfc" type="text" placeholder="Tu RFC" value={clienteRfc} onChange={(e) => setClienteRfc(e.target.value)} required disabled={isProcessing} />
+                  </div>
+                )}
+                
+                <div className="space-y-2">
+                    <Label htmlFor="despachoRfc">{role === 'cliente' ? 'RFC del Despacho al que te unes' : 'RFC del Despacho'}</Label>
+                    <Input id="despachoRfc" type="text" placeholder="RFC del despacho" value={despachoRfc} onChange={(e) => setDespachoRfc(e.target.value)} required disabled={isProcessing} />
                 </div>
+                
+                {role !== 'cliente' && (
+                    <div className="space-y-2">
+                        <Label htmlFor="despachoNombre">Nombre del Despacho</Label>
+                        <Input id="despachoNombre" type="text" placeholder="Mi Despacho Contable" value={despachoNombre} onChange={(e) => setDespachoNombre(e.target.value)} required disabled={isProcessing} />
+                    </div>
+                )}
+
                 <div className="space-y-2">
                   <Label htmlFor="role">Tu Rol</Label>
                   <Select onValueChange={(value) => setRole(value as any)} defaultValue={role} disabled={isProcessing}>
