@@ -20,8 +20,8 @@ const ExtractBankStatementDataInputSchema = z.object({
 export type ExtractBankStatementDataInput = z.infer<typeof ExtractBankStatementDataInputSchema>;
 
 const MovimientoSchema = z.object({
-    fechaMovimiento: z.string().describe("Fecha del movimiento en formato YYYY-MM-DD.").optional(),
-    fechaValor: z.string().describe("Fecha valor del movimiento en formato YYYY-MM-DD si aparece.").optional(),
+    fechaMovimiento: z.string().describe("Fecha de operación del movimiento en formato YYYY-MM-DD.").optional(),
+    fechaValor: z.string().describe("Fecha de liquidación (fecha valor) del movimiento en formato YYYY-MM-DD si aparece.").optional(),
     descripcion: z.string().describe("Texto de descripción del movimiento, tal cual o resumido.").optional(),
     monto: z.number().describe("Monto del movimiento. Positivo para abonos/depósitos, negativo para cargos/retiros.").optional(),
     saldoPosterior: z.number().describe("Saldo de la cuenta después del movimiento, si aparece en la misma línea.").optional(),
@@ -78,11 +78,13 @@ const extractBankStatementDataPrompt = ai.definePrompt({
 --- SPECIFIC INSTRUCTIONS ---
 
 - ALWAYS use numbers without thousand separators and with a period as the decimal separator. Example: 1234.56
-- If the statement separates charges (CARGOS) and deposits (ABONOS) into different columns:
+- If the statement has separate columns for charges (CARGOS) and deposits (ABONOS):
   - The 'monto' field for a CARGO must be a NEGATIVE number.
   - The 'monto' field for an ABONO must be a POSITIVE number.
 - If a running balance is shown for each transaction, assign it to 'saldoPosterior'.
 - If the document has multiple pages, you MUST include the transactions from ALL pages in the same 'movimientos' list.
+- For dates, 'fechaMovimiento' is the primary date of the transaction (operación). 'fechaValor' is the settlement date (liquidación), use it if present.
+- 'referencia' should capture any reference number, folio, check number, or tracking code available.
 
 - "categoriaInferida": 
   - If possible, classify transactions into these simple categories: "compra", "transferencia_enviada", "transferencia_recibida", "nomina", "comision", "intereses", "impuesto", "pago_servicio", "otros".
