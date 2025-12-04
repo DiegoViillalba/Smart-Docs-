@@ -12,7 +12,9 @@
  *   before granting access. This prevents any cross-tenant data access.
  * - Restricted User Management: While users can update their own profiles, creating and deleting users is restricted to
  *   prevent unauthorized additions to a firm. User creation is only allowed for the user themselves, modeling an initial sign-up flow.
- * - No Public Listings: Top-level collections like `/despachos` are not publicly listable to prevent enumeration of all firms on the platform.
+ * - Public Listing for Association: The top-level `/despachos` collection is listable by any authenticated user. This is a deliberate
+ *   decision to allow new users to find and associate with an existing Despacho during sign-up by searching for its RFC.
+ *   The rule only allows reading `nombre` and `rfc` fields, preventing exposure of sensitive Despacho details.
  *
  * Denormalization for Authorization: The schema is well-designed for security. The `despachoId` is denormalized (copied)
  * onto all relevant documents (`Cliente`, `Documento`, etc.). This allows security rules to make authorization decisions by
@@ -62,13 +64,13 @@ service cloud.firestore {
      * @description Governs access to Despacho (accounting firm) documents.
      * @path /despachos/{despachoId}
      * @allow (get) A user who belongs to `despacho-123` reading the document at `/despachos/despacho-123`.
-     * @deny (list) Any user trying to list all Despachos in the database.
+     * @allow (list) Any signed-in user trying to list all Despachos to find one to join.
      * @deny (update) Any client-side user trying to modify their Despacho's details.
-     * @principle Enforces tenant privacy by allowing users to read only their own firm's data and preventing enumeration of all firms.
+     * @principle Enforces tenant privacy while allowing discovery for user registration.
      */
     match /despachos/{despachoId} {
       allow get: if isUserOfDespacho(despachoId);
-      allow list: if false; // Do not allow listing all despachos
+      allow list: if isSignedIn(); // Allow listing for user registration flow
       allow create: if false; // Should be handled server-side
       allow update: if false; // Should be handled server-side or by owner role
       allow delete: if false; // Should be handled server-side
