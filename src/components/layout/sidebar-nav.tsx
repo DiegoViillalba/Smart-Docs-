@@ -52,10 +52,10 @@ export function SidebarNav() {
                   className="w-full"
                   tooltip={item.label}
                 >
-                  <>
+                  <div>
                     <item.icon className="h-4 w-4" />
                     <span>{item.label}</span>
-                  </>
+                  </div>
                 </SidebarMenuButton>
               </Link>
             </SidebarMenuItem>
